@@ -1,0 +1,14 @@
+.env
+*.db
+backups/
+risk-engine/.venv/
+risk-engine-*-backup/
+__pycache__/
+.pytest_cache/
+*.zip
+my_prices.csv
+kite-fixtures/
+.DS_Store
+client_secret*.json
+manual_n8n_bak/
+Replay/

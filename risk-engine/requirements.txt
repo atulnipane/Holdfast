@@ -1,0 +1,6 @@
+# Runtime (pinned to the versions verified in the container build)
+openpyxl==3.1.5
+fastapi==0.162.5
+uvicorn==0.54.0
+pydantic==2.14.3
+starlette==1.10.0

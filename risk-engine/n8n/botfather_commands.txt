@@ -1,0 +1,12 @@
+portfolio - Live snapshot of your holdings
+alerts - Check alert thresholds right now
+news - News digest (add a symbol, or "watchlist")
+watchlist - Performance of stocks you watch
+watch - Add a stock to your watchlist
+unwatch - Remove a stock from your watchlist
+size - How many shares fit your risk: STOCK AMOUNT STOP MAXRISK
+stop - Set the chart stop for your latest buy: STOCK PRICE
+risk - Heat, largest risks, stops below breakeven
+review - Weekly review preview
+login - Get the Kite login link
+help - Show all commands

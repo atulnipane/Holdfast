@@ -1,0 +1,49 @@
+name: holdfast
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.46.4
+    container_name: n8n1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - WEBHOOK_URL=https://${N8N_PUBLIC_HOST}/
+      - N8N_HOST=${N8N_PUBLIC_HOST}
+      - N8N_PROTOCOL=https
+      - N8N_PROXY_HOPS=1
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - GENERIC_TIMEZONE=Asia/Kolkata
+      - TZ=Asia/Kolkata
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - KITE_API_KEY=${KITE_API_KEY}
+      - KITE_API_SECRET=${KITE_API_SECRET}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY}
+      - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
+      - ENGINE_KEY=${ENGINE_KEY}      
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=1080
+      - DB_SQLITE_VACUUM_ON_STARTUP=true
+    volumes:
+      - n8n_cont:/home/node/.n8n
+  risk-engine:
+    build: ./risk-engine
+    container_name: risk-engine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - KITE_API_KEY=${KITE_API_KEY}
+      - ENGINE_KEY=${ENGINE_KEY}
+      - TZ=Asia/Kolkata
+      - DB_PATH=/data/risk.db
+    volumes:
+      - risk_data:/data
+
+volumes:
+  n8n_cont:
+    external: true
+  risk_data:
+    name: risk_data
