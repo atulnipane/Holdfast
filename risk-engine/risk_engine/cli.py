@@ -295,19 +295,55 @@ def cmd_ai(a):
     st, j = Store(a.db), _journal(a)
     if a.cmd == "ai-status":
         s = ai.status(j, st.settings())
-        print(f"AI status {s['day']} (Indian date)")
+        print(f"AI status · Google quota day {s['day']} (resets {s['resets']} Indian time)")
         for k, n in sorted(s["jobs"].items()):
             print(f"  {k:28} {n}")
         for m, left in s["requests_left_today"].items():
             u = s["usage_today"].get(m, {})
             print(f"  {m:24} used {u.get('requests', 0):3}  left {left:3}" + (f"  ({u.get('note')})" if u.get("note") else ""))
-        for r in j.db.execute("SELECT id, kind, symbol, ref, attempts, last_error FROM ai_jobs WHERE status='failed' ORDER BY id DESC LIMIT 10"):
-            print(f"  FAILED #{r['id']} {r['kind']} {r['symbol']} {r['ref']}: {r['last_error']}")
+        mx, mt = st.settings().ai_max_attempts, st.settings().ai_max_temp_failures
+        for r in s["retrying"]:
+            print(f"  RETRYING #{r['id']} {r['kind']} {r['symbol']} {r['ref']}: tries {r['attempts']}/{mx}, "
+                  f"temporary failures {r['temp_failures'] or 0}/{mt}: {(r['last_error'] or '')[:120]}")
+        if s["cancelled"]:
+            print(f"  STOPPED FOR GOOD: {s['cancelled']} job(s), never run again (list: ai-cancelled)")
+        return
+    if a.cmd == "ai-cancelled":
+        rows = ai.cancelled(j)
+        for r in rows:
+            why = "failed after bad answers" if r["reason"] == "bad_answers" else "cancelled after temporary failures"
+            print(f"#{r['job_id']} {r['cancelled_at']}  {r['kind']} {r['symbol']} {r['ref']}: {why} "
+                  f"(tries {r['attempts']}, temporary {r['temp_failures']}): {(r['last_error'] or '')[:150]}")
+        print(f"{len(rows)} job(s) stopped for good." if rows else "No jobs stopped for good.")
+        return
+    if a.cmd == "ai-calls":
+        if a.show:
+            c = ai.call(j, a.show)
+            if c is None:
+                sys.exit(f"No AI call #{a.show}.")
+            print(f"#{c['id']} {c['at']}  job {c['job_id']} {c['kind']} {c['symbol']} {c['ref']}  prompt {c['prompt_version']}")
+            print(f"model {c['model']} · status {c['status']} {c['outcome']}" + (f" · quota {c['quota']}" if c['quota'] else "")
+                  + f" · {c['duration_ms']} ms · tokens in {c['tokens_in']} out {c['tokens_out']} · finish {c['finish_reason']}")
+            print(f"temperature {c['temperature']} · max tokens {c['max_tokens']} · JSON mode {bool(c['json_mode'])}")
+            print("\nPROMPT (messages sent):\n" + c["prompt"])
+            print("\nREPLY (raw response):\n" + (c["reply"] or "(none: only successful answers are kept)"))
+            return
+        rows = ai.calls(j, job=a.job, limit=a.limit)
+        for r in rows:
+            print(f"#{r['id']:<5} {r['at'][5:16]}  job {str(r['job_id']):4} {(r['symbol'] or '-'):11} {(r['kind'] or '-'):17} "
+                  f"{r['model']:22} {str(r['status']):3} {r['outcome']:14} {r['duration_ms']:>6} ms  "
+                  f"tok {r['tokens_in'] or '-'}/{r['tokens_out'] or '-'}" + (f"  {r['quota']}" if r["quota"] else ""))
+        print(f"{len(rows)} call(s) shown (newest first). One in full: ai-calls --show ID" if rows else "No AI calls recorded yet.")
         return
     if a.cmd == "ai-run":
         out = ai.run(st, j, analyst.HANDLERS, limit=a.limit)
+        if out.get("already_running"):
+            print(f"ai-run: another run is in progress (the engine's hourly run or another window); nothing done. "
+                  f"Still queued {out['still_queued']}. Try again later.")
+            return
         print(f"ai-run: done {out['done']}, waiting for tomorrow {out['waiting']}, deferred {out.get('deferred', 0)}, "
-              f"failed {out['failed']}, still queued {out['still_queued']}")
+              f"back in queue after temporary trouble {out.get('temporary', 0)}, failed {out['failed']}, "
+              f"cancelled {out.get('cancelled', 0)}, still queued {out['still_queued']}")
         for e in out["errors"]:
             print(f"  error #{e['job']} {e['kind']} {e['symbol']}: {e['error']}")
         return
@@ -558,7 +594,8 @@ def cmd_documents(a):
 SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions")
 NUMBERS = {"dedupe_minutes": int, "reason_max_words": int, "prompt_days": int, "prompt_max": int,
            "article_timeout": int, "article_pause": float, "article_max_attempts": int, "article_min_words": int,
-           "noreason_sold_days": int, "snapshot_cutoff": str, "journal_busy_seconds": int}     # settings --set name=value
+           "noreason_sold_days": int, "snapshot_cutoff": str, "journal_busy_seconds": int,
+           "ai_max_attempts": int, "ai_max_temp_failures": int}     # settings --set name=value
 
 
 def cmd_settings(a):
@@ -662,7 +699,11 @@ def main(argv=None):
     x = sub.add_parser("brief", help="Preview the Morning Brief (marks what it shows as announced)")
     x.add_argument("--watchlist", help="comma-separated watchlist symbols"); x.add_argument("--weekly", action="store_true",
                    help="the Saturday filings opening instead"); x.set_defaults(f=cmd_brief)
-    sub.add_parser("ai-status", help="AI queue, today's usage per model, failed jobs").set_defaults(f=cmd_ai)
+    sub.add_parser("ai-status", help="AI queue, today's usage per model, jobs being retried").set_defaults(f=cmd_ai)
+    sub.add_parser("ai-cancelled", help="AI jobs stopped for good (never run again)").set_defaults(f=cmd_ai)
+    x = sub.add_parser("ai-calls", help="Every request sent to Gemini: list, or one in full with --show")
+    x.add_argument("--job", type=int); x.add_argument("--limit", type=int, default=20)
+    x.add_argument("--show", type=int, metavar="ID", help="one call in full: prompt and reply"); x.set_defaults(f=cmd_ai)
     x = sub.add_parser("ai-run", help="Work through the AI queue now"); x.add_argument("--limit", type=int, default=100)
     x.set_defaults(f=cmd_ai)
     x = sub.add_parser("analyse", help="Queue a results analysis and/or management view for a stock")

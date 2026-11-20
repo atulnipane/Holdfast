@@ -65,17 +65,19 @@ def test_json_mode_asks_for_a_json_object():
 # ---------- fallback down the chain ----------
 
 def test_skips_models_on_403_404_and_quota_and_remembers():
-    c, t, _ = client(err(403, "PERMISSION_DENIED"), err(404, "NOT_FOUND"), err(429, "RESOURCE_EXHAUSTED"), ok("fine"))
+    # v0.7.2: a 429 without a quota type is waited for (60 s) and retried once; the second 429 counts as the daily quota
+    c, t, sleeps = client(err(403, "PERMISSION_DENIED"), err(404, "NOT_FOUND"), err(429, "RESOURCE_EXHAUSTED"),
+                          err(429, "RESOURCE_EXHAUSTED"), ok("fine"))
     r = c.chat("s", "u")
-    assert r.model == MODELS[3] and t.models == list(MODELS)
+    assert r.model == MODELS[3] and t.models == [MODELS[0], MODELS[1], MODELS[2], MODELS[2], MODELS[3]] and sleeps == [60]
     assert set(c.dead) == set(MODELS[:3])
     t.answers = [ok("again")]                                                         # the next call goes straight to the survivor
-    assert c.chat("s", "u").model == MODELS[3] and t.models[-1] == MODELS[3] and len(t.calls) == 5
+    assert c.chat("s", "u").model == MODELS[3] and t.models[-1] == MODELS[3] and len(t.calls) == 6
 
 
 def test_quota_label_counts_even_with_another_status():
-    c, t, _ = client(err(400, "RESOURCE_EXHAUSTED"), ok("x"))
-    assert c.chat("s", "u").model == MODELS[1]
+    c, t, _ = client(err(400, "RESOURCE_EXHAUSTED"), err(400, "RESOURCE_EXHAUSTED"), ok("x"))
+    assert c.chat("s", "u").model == MODELS[1] and MODELS[0] in c.dead
 
 
 def test_temporary_failure_retries_once_then_moves_on():
@@ -93,7 +95,7 @@ def test_a_400_moves_to_the_next_model_without_blacklisting():
 
 
 def test_all_models_failing_raises_a_safe_error():
-    c, t, _ = client(err(403), err(404), err(429), err(403, "PERMISSION_DENIED"))
+    c, t, _ = client(err(403), err(404), err(429), err(429), err(403, "PERMISSION_DENIED"))
     with pytest.raises(GeminiError) as e:
         c.chat("s", "u")
     assert e.value.code == "all_models_failed" and "gemini-3.8-flash=403" in str(e.value)
@@ -167,10 +169,10 @@ def test_key_comes_from_the_environment(monkeypatch):
 
 def test_the_key_never_appears_in_repr_errors_or_output(capsys, caplog):
     caplog.set_level(logging.DEBUG)
-    c, t, _ = client(err(403), err(404), err(429), err(401))
+    c, t, _ = client(err(403), err(404), err(429), err(429), err(401))
     with pytest.raises(GeminiError) as e:
         c.chat("s", "u")
-    c2, _, _ = client(ok("not json"), err(403), err(404), err(429), err(500), err(500))
+    c2, _, _ = client(ok("not json"), err(403), err(404), err(429), err(429), err(500), err(500))
     with pytest.raises(GeminiError) as e2:
         c2.chat_json("s", "u")
     cap = capsys.readouterr()                                                         # read once: stdout and stderr

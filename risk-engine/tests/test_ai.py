@@ -125,9 +125,11 @@ def test_a_refusing_or_exhausted_model_is_skipped_for_the_day(env):
     ai.enqueue(j, "results_analysis", "ASIANPAINT", "2026-09-30")
     gem = FakeGemini(refuse={"gemini-3.8-flash": 429, "gemini-3.6-flash": 404})
     assert run(st, j, gem)["done"] == 1
-    assert [c[0] for c in gem.calls] == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash"]
+    # v0.7.2: a 429 without a quota type is retried once after 60 s; the second one marks the model used up
+    assert [c[0] for c in gem.calls] == ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash"]
     u = ai.status(j, st.settings())["usage_today"]
     assert u["gemini-3.8-flash"]["used_up"] and "429" in u["gemini-3.8-flash"]["note"] and u["gemini-3-flash"]["requests"] == 1
+    assert u["gemini-3.8-flash"]["requests"] == 2                                     # every request counted
 
 
 def test_calls_to_one_model_are_spaced_by_its_per_minute_limit(env):

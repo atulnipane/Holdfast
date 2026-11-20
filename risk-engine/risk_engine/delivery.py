@@ -137,10 +137,17 @@ def ai_problems(journal: Journal) -> tuple[list[str], list[int]]:
     failed = ai.failed_unreported(journal)
     if not failed:
         return [], []
-    shown = "; ".join(f"{j['symbol']} {j['kind'].replace('_', ' ')}: {j['last_error'][:60]}" for j in failed[:3])
-    more = f" (+{len(failed) - 3} more)" if len(failed) > 3 else ""
-    return [f"⚠️ AI: {len(failed)} analysis job{'s' if len(failed) != 1 else ''} failed after retries: {esc(shown)}{more}. "
-            f"Details on the Mac: ai-status"], [j["id"] for j in failed]
+    lines = []
+    for status, words in (("failed", "failed after retries"),
+                          ("cancelled", "cancelled after repeated temporary failures (Gemini unavailable)")):
+        group = [j for j in failed if j["status"] == status]
+        if not group:
+            continue
+        shown = "; ".join(f"{j['symbol']} {j['kind'].replace('_', ' ')}: {(j['last_error'] or '')[:60]}" for j in group[:3])
+        more = f" (+{len(group) - 3} more)" if len(group) > 3 else ""
+        lines.append(f"⚠️ AI: {len(group)} analysis job{'s' if len(group) != 1 else ''} {words}: {esc(shown)}{more}. "
+                     f"Never run again; on the Mac: ai-cancelled")
+    return lines, [j["id"] for j in failed]
 
 
 def take_news(store, journal: Journal) -> dict:

@@ -47,6 +47,7 @@ class Settings:
         "gemini-3.6-flash": [5, 20], "gemini-3-flash": [5, 20], "gemini-2.5-flash": [5, 20], "gemini-2.5-flash-lite": [10, 20]})
     ai_doc_chars: int = 120000          # a document longer than this is read in parts, then combined
     ai_max_attempts: int = 3            # a job that fails this many times stops and is reported
+    ai_max_temp_failures: int = 10      # a job back in the queue this often after temporary trouble only is cancelled (v0.7.2)
     story_check_enabled: bool = False   # off until the triggers are decided (Q18)
     ai_mgmt_wait_days: int = 7          # a presentation without its transcript waits up to this many days before analysis
 

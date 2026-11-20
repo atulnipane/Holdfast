@@ -2,12 +2,17 @@
 
 Key handling (spec 6.5), enforced by construction:
 - the key is read from GEMINI_API_KEY (or passed in) and goes only into the Authorization header;
-- this module never logs, prints or stores anything: not the key, not requests, not responses;
+- this module never logs, prints or stores anything itself: not the key, not requests, not responses. An optional
+  `observer` (v0.7.2, the AI call log) is handed each request's messages and settings, its status, its duration and,
+  for a successful answer only, the reply body. It never sees the key or an error body;
 - errors are built only from our own words, HTTP status codes and a fixed-pattern status label, never from a
   response body (bodies can echo the request); `repr()` hides the key; endpoints never return it.
 
 Model order: newest Flash first, falling back down the chain. A model is skipped for the rest of this client's life
-after 401/403/404 or a quota error (429 / RESOURCE_EXHAUSTED); a temporary failure (5xx, timeout) is retried once.
+after 401/403/404 or its DAILY quota (429 / RESOURCE_EXHAUSTED). A temporary failure (5xx, 408, timeout, network) is
+retried once, then the next model is tried. v0.7.2: a 429 is read for its quota type (only Google's quota name and
+suggested wait, matched against fixed patterns): per minute → wait (at most 60 s) and retry once; per day → skipped;
+unknown → wait 60 s and retry once, and a second 429 counts as the daily quota.
 """
 from __future__ import annotations
 
@@ -23,6 +28,10 @@ from typing import Callable
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 MODELS = ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
 _STATUS_LABEL = re.compile(r"^[A-Z][A-Z_]{2,39}$")
+_QUOTA_ID = re.compile(r"^[A-Za-z0-9_.\-]{1,120}$")
+_DELAY = re.compile(r"^(\d{1,4})(?:\.\d+)?s$")
+MAX_QUOTA_WAIT = 60.0
+TEMPORARY = "temporary"          # GeminiError code: every model tried failed only temporarily (5xx, 408, network, busy minute)
 
 
 class GeminiError(Exception):
@@ -64,6 +73,31 @@ def _status_label(body: bytes) -> str:
         return ""
 
 
+def quota_info(body: bytes) -> tuple[str, float | None, str]:
+    """For a 429: ('minute' | 'day' | '', suggested wait in seconds or None, the quota name). Reads only Google's
+    QuotaFailure quotaId and RetryInfo retryDelay, each checked against a fixed pattern; never free text."""
+    try:
+        d = json.loads(body)
+        d = d[0] if isinstance(d, list) and d else d
+        details = (d.get("error") or {}).get("details") or []
+    except (ValueError, AttributeError):
+        return "", None, ""
+    names, delay = [], None
+    for item in details if isinstance(details, list) else []:
+        if not isinstance(item, dict):
+            continue
+        for v in item.get("violations") or []:
+            q = v.get("quotaId") if isinstance(v, dict) else None
+            if isinstance(q, str) and _QUOTA_ID.match(q):
+                names.append(q)
+        rd = item.get("retryDelay")
+        if isinstance(rd, str) and _DELAY.match(rd):
+            delay = float(_DELAY.match(rd).group(1))
+    joined = ",".join(names)
+    kind = "day" if "PerDay" in joined else ("minute" if "PerMinute" in joined else "")
+    return kind, delay, joined[:200]
+
+
 def extract_json(text: str):
     """Parse a JSON object from a reply, tolerating ```json fences and stray words around it."""
     t = text.strip()
@@ -79,11 +113,15 @@ def extract_json(text: str):
 
 class GeminiClient:
     def __init__(self, api_key: str | None = None, models: tuple[str, ...] = MODELS, transport: Callable | None = None,
-                 timeout: float = 180, sleep: Callable[[float], None] = time.sleep, base_url: str = BASE_URL):
+                 timeout: float = 180, sleep: Callable[[float], None] = time.sleep, base_url: str = BASE_URL,
+                 observer: Callable[[dict], None] | None = None, pace: Callable[[str], None] | None = None):
         self._key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
         self.models, self.timeout, self.base_url = tuple(models), timeout, base_url
         self._transport, self._sleep = transport or default_transport, sleep
+        self._observer, self._pace = observer, pace
         self.dead: dict[str, str] = {}                 # model -> why it is skipped (a code, never a body)
+        self.temporary: dict[str, str] = {}            # model -> its last temporary failure in this client's last call
+        self.failures: list[str] = []                  # "model=outcome" for every model tried in the last call
 
     def __repr__(self) -> str:
         return f"GeminiClient(models={self.models}, configured={bool(self._key)})"
@@ -99,6 +137,7 @@ class GeminiClient:
             raise GeminiError("not_configured", "GEMINI_API_KEY is not set")
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}] + (extra_messages or [])
         failures: list[str] = []
+        self.failures, self.temporary = failures, {}
         for model in self.models:
             if model in self.dead:
                 failures.append(f"{model}={self.dead[model]}")
@@ -108,29 +147,72 @@ class GeminiClient:
                 payload["response_format"] = {"type": "json_object"}
             body = json.dumps(payload).encode()
             headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"}
-            outcome = None
-            for attempt in (1, 2):
+            outcome, retried_temporary, retried_quota = None, False, False
+            while True:
+                if self._pace:
+                    self._pace(model)
+                t0 = time.monotonic()
                 try:
                     status, raw = self._transport(self.base_url, headers, body, self.timeout)
                 except (OSError, TimeoutError):
                     status, raw = 0, b""                      # network trouble: treated like a temporary failure
+                ms = int((time.monotonic() - t0) * 1000)
                 if status == 200:
+                    self._observe(model, messages, temperature, max_tokens, json_mode, status, "ok", ms, raw=raw)
                     return self._parse(raw, model)
                 label = _status_label(raw)
-                if status in (401, 403, 404) or status == 429 or label == "RESOURCE_EXHAUSTED":
+                if status == 429 or label == "RESOURCE_EXHAUSTED":
+                    kind, delay, qname = quota_info(raw)
+                    if kind == "day" or (retried_quota and kind != "minute"):
+                        self._observe(model, messages, temperature, max_tokens, json_mode, status, "429/day", ms, quota=qname)
+                        self.dead[model] = f"{status}{'/' + label if label else ''}" + ("/day" if kind == "day" else "")
+                        outcome = self.dead[model]
+                        break                                  # next model; this one is done for the day
+                    if retried_quota:                          # a second per-minute 429: try the next model, not dead
+                        self._observe(model, messages, temperature, max_tokens, json_mode, status, "429/minute", ms, quota=qname)
+                        outcome = f"{status}/minute"
+                        self.temporary[model] = outcome
+                        break
+                    wait = min(delay if delay is not None else MAX_QUOTA_WAIT, MAX_QUOTA_WAIT) if kind == "minute" else MAX_QUOTA_WAIT
+                    self._observe(model, messages, temperature, max_tokens, json_mode, status,
+                                  f"429/{kind or 'unknown'}", ms, quota=qname, retry_after=wait)
+                    retried_quota = True
+                    self._sleep(wait)
+                    continue
+                if status in (401, 403, 404):
+                    self._observe(model, messages, temperature, max_tokens, json_mode, status, "refused", ms)
                     self.dead[model] = f"{status}{'/' + label if label else ''}"
                     outcome = self.dead[model]
                     break                                      # next model
                 if status == 0 or status >= 500 or status == 408:
                     outcome = f"{status or 'network'}"
-                    if attempt == 1:
+                    self._observe(model, messages, temperature, max_tokens, json_mode, status, f"temporary/{outcome}", ms)
+                    if not retried_temporary:
+                        retried_temporary = True
                         self._sleep(2)
                         continue                               # one retry on the same model
+                    self.temporary[model] = outcome
                     break
                 outcome = f"{status}{'/' + label if label else ''}"        # 400 and the like: this model won't do
+                self._observe(model, messages, temperature, max_tokens, json_mode, status, "rejected", ms)
                 break
             failures.append(f"{model}={outcome}")
+        if self.temporary and all(m in self.temporary or m in self.dead for m in self.models):
+            # only temporary trouble (or models done for the day): the job should come back later, not use an attempt
+            raise GeminiError(TEMPORARY, "no Gemini model answered (temporary): " + ", ".join(failures))
         raise GeminiError("all_models_failed", "no Gemini model answered: " + ", ".join(failures))
+
+    def _observe(self, model, messages, temperature, max_tokens, json_mode, status, outcome, ms, raw: bytes | None = None,
+                 quota: str = "", retry_after: float | None = None):
+        """Hand one request to the observer (the AI call log). Never fails the call."""
+        if not self._observer:
+            return
+        try:
+            self._observer({"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens,
+                            "json_mode": json_mode, "status": status, "outcome": outcome, "duration_ms": ms,
+                            "raw": raw, "quota": quota, "retry_after": retry_after})
+        except Exception:                                      # the log must never break an analysis
+            pass
 
     @staticmethod
     def _parse(raw: bytes, model: str) -> Reply:

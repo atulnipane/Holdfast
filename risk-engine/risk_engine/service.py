@@ -27,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.7.1")
+app = FastAPI(title="Risk engine", version="0.7.2")
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()

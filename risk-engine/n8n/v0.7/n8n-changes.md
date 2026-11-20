@@ -120,7 +120,7 @@ Capture switched off (`reason: disabled`) gives no warning. A message the engine
 3. **Warn Archive Failed**: Credential = your Telegram bot (Kite Monitor Bot).
 4. Save.
 
-It warns when the engine did not answer (the articles of that run are not archived) or answered but could not store them (kept by the engine, brought back at the next stop check). Capture switched off gives no warning. One warning per research run at most; it has no daily limit (**Review**: archive failures are rare after v0.7.1).
+It warns when the engine did not answer (the articles of that run are not archived) or answered but could not store them (kept by the engine, brought back at the next stop check). Capture switched off gives no warning. One warning per research run at most; it has no daily limit (approved 20 Nov: archive failures are rare after v0.7.1).
 
 ## What I could not copy from your instance (check these two nodes)
 
