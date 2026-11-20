@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS promises (
 );
 """
 
-PRIORITY = {"results_analysis": 1, "results_from_pdf": 1, "filing_summary": 2, "mgmt_view": 3, "story_check": 4,
-            "mgmt_backfill": 5}
+PRIORITY = {"results_analysis": 1, "results_from_pdf": 1, "thesis_check": 1, "synthesis": 1, "filing_summary": 2,
+            "mgmt_view": 3, "story_check": 4, "mgmt_backfill": 5}
 MODEL_CLASS = {"filing_summary": "lite"}            # everything else is heavy reading: Flash
 
 
@@ -99,7 +99,7 @@ def enqueue(journal: Journal, kind: str, symbol: str, ref: str, payload: dict | 
             priority: int | None = None) -> bool:
     """Add a job once (kind + symbol + ref is unique). Returns False if it was already queued or done."""
     ensure(journal)
-    pr = priority or (5 if kind == "mgmt_view" and (payload or {}).get("backfill") else PRIORITY[kind])
+    pr = priority if priority is not None else (5 if kind == "mgmt_view" and (payload or {}).get("backfill") else PRIORITY[kind])
     cur = journal.db.execute(
         "INSERT OR IGNORE INTO ai_jobs (kind, symbol, ref, priority, model_class, status, payload, created_at, updated_at) "
         "VALUES (?,?,?,?,?,'queued',?,?,?)",

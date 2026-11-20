@@ -1,0 +1,136 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4e836ed-db4d-46a1-90af-971dd3bc470c",
+              "leftValue": "={{ $('Route Command').first().json.route === 'synth' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a6a491dd-2520-4d89-9d90-8d73a9e01010",
+      "name": "Is Synth?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ '🧭 Weekly synthesis for <b>' + $('Route Command').first().json.arg + '</b> (' + $('Route Command').first().json.weeks + ' week' + ($('Route Command').first().json.weeks > 1 ? 's' : '') + ') started. News search and Gemini take a few minutes; the result comes here.' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "7922af71-7f21-4b17-831e-3b2b9b9f2a82",
+      "name": "Synth Ack",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        -20
+      ],
+      "webhookId": "91453818-8219-56f3-8d3a-8c17734b3133"
+    },
+    {
+      "parameters": {
+        "jsCode": "// v0.8: /synth STOCK [weeks]\nconst r = $('Route Command').first().json;\nreturn [{ json: { symbols: [r.arg], weeks: r.weeks, chatId: r.chatId } }];\n"
+      },
+      "id": "7a176545-4c4e-4fb3-af6a-68f3bfcb05c6",
+      "name": "Synth Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Weekly Synthesis"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        -20
+      ],
+      "id": "7c38ceba-74e0-44ef-881b-88ef12fef367",
+      "name": "Run Weekly Synthesis"
+    }
+  ],
+  "connections": {
+    "Is Synth?": {
+      "main": [
+        [
+          {
+            "node": "Synth Ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synth Ack": {
+      "main": [
+        [
+          {
+            "node": "Synth Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synth Input": {
+      "main": [
+        [
+          {
+            "node": "Run Weekly Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

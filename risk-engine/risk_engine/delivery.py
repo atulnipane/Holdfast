@@ -123,12 +123,16 @@ def unannounced_analyses(journal: Journal, syms: list[str]) -> list[dict]:
         return []
     return [dict(r) for r in journal.db.execute(
         f"SELECT id, kind, symbol, period, title, summary_text FROM analyses WHERE notified_at IS NULL AND superseded_by IS NULL "
-        f"AND kind IN ('results','mgmt','story') AND symbol IN ({','.join('?' * len(syms))}) ORDER BY seq", syms)]
+        f"AND kind IN ('results','mgmt','story','thesis') AND symbol IN ({','.join('?' * len(syms))}) ORDER BY seq", syms)]
 
 
 def analysis_line(a: dict, watch: set[str]) -> str:
-    what = {"results": "results analysis", "mgmt": "management view", "story": "story check"}[a["kind"]]
     first = (a.get("summary_text") or a.get("title") or "").split("\n")[0]
+    if a["kind"] == "thesis":                                         # v0.8: ⚠️ when it contradicts your reasons (V8-7)
+        icon = "⚠️" if "contradicts" in first.lower() else "🧠"
+        first = first.split(" ", 1)[1] if first[:1] in "✅➖⚠▫" and " " in first else first     # the icon is shown once
+        return f"• {icon} {mark(a['symbol'], watch)} thesis check ({a['period']}): {esc(first[:160])} · /full_{a['id']}"
+    what = {"results": "results analysis", "mgmt": "management view", "story": "story check"}.get(a["kind"], a["kind"])
     return f"• 🧠 {mark(a['symbol'], watch)} {what} (quarter to {a['period']}): {esc(first[:160])} · /full_{a['id']}"
 
 

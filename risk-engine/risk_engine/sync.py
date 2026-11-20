@@ -180,6 +180,12 @@ def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_
         fetch_range(start, today - timedelta(days=1), have, log=log,
                     on_day=lambda d, rows: (store.add_price_day(d.isoformat(), rows), got.append(d)))
         summary["steps"]["price_days"] = len(got)
+        if store.settings().sector_enabled:                              # v0.8: NSE index closes, same days
+            try:
+                from . import sector
+                summary["steps"]["index_days"] = sector.fetch_range(store, start, today - timedelta(days=1), log=log)
+            except Exception as e:                                       # never breaks the stop check
+                summary["issues"].append(f"Index closes not downloaded: {type(e).__name__}")
         if not have and not got:
             summary["issues"].append("No NSE price history yet: run a backfill so the ladder knows past peaks")
 

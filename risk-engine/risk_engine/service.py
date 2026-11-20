@@ -27,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.7.2")
+app = FastAPI(title="Risk engine", version="0.8.0")
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()
@@ -185,6 +185,8 @@ def command(body: CommandIn):
                                  {"kind": "message", "text": reply, "workflow": "risk_engine",
                                   "sent_at": __import__("risk_engine.journal", fromlist=["ist_now"]).ist_now().isoformat(timespec="seconds")}, e)
             reply += f"\n\n⚠️ {capture.problem('reply not logged', e)}"
+    if body.text.strip().lower().startswith("/thesis") and reply.startswith("🔎"):
+        _start_ai(st)                                                   # v0.8: run the queued thesis check now
     out = {"ok": True, "message": reply}
     if document:
         out["document"] = document                                    # n8n sends it with Telegram's send-document
@@ -291,6 +293,7 @@ class FetchIn(BaseModel):
     watchlist: list[str] = []        # symbols from the Stock Names sheet (holdings are added automatically)
     holdings: bool = True
     wait: bool = False               # True: run now and return the summary (CLI, tests); False: run in the background
+    sectors: dict[str, str] = {}     # v0.8: Stock Names column sector_index ({SYMBOL: NSE index name})
 
 
 def _run_filings(kind: str, symbols: list[str], mode: str, isin_map: dict):
@@ -329,6 +332,15 @@ def _remember_watchlist(watchlist: list[str]):
         journal().set_meta("watchlist", sorted({x.strip().upper() for x in watchlist if x and x.strip()}))
 
 
+def _remember_sectors(sectors: dict[str, str]) -> dict | None:
+    """v0.8: the sheet's sector_index column, kept when sector context is on. Unknown names are reported, not guessed."""
+    st = store()
+    if not sectors or not st.settings().sector_enabled:
+        return None
+    from . import sector
+    return sector.set_map(st, journal(), sectors)
+
+
 def _filings_job(kind: str, body_symbols: list[str], mode: str, holdings: bool, wait: bool):
     st = store()
     if not st.settings().filings_enabled:
@@ -353,6 +365,7 @@ def filings_fetch(body: FetchIn):
         raise HTTPException(status_code=400, detail="mode must be morning, evening or saturday")
     if store().settings().filings_enabled:
         _remember_watchlist(body.watchlist)
+    _remember_sectors(body.sectors)
     return _filings_job("fetch", body.watchlist, body.mode, body.holdings, body.wait)
 
 
@@ -652,6 +665,76 @@ def _start_ai(st: Store) -> bool:
             _ai_lock.release()
     threading.Thread(target=work, daemon=True).start()
     return True
+
+
+# ---------- v0.8: weekly synthesis (holdings and watchlist), run by n8n on Saturdays and by /synth ----------
+
+class SynthIn(BaseModel):
+    stocks: list[dict] = []          # Stock Names rows: {"symbol", "status"} (held / empty / watch)
+    symbols: list[str] = []          # or just these stocks (/synth STOCK)
+    weeks: int = 1                   # how many weeks back, ending with the last Friday (first proof: 3)
+    end: Optional[str] = None        # the Friday that ends the latest week (default: the last Friday)
+    sectors: dict[str, str] = {}     # Stock Names column sector_index
+    fresh: bool = False              # re-do weeks already done
+    wait_seconds: int = 900          # how long /synthesis/run waits for another AI run to finish
+    chat_id: str = ""                # echoed back, so n8n knows where to send the messages
+
+
+def _synth_plan(st: Store, body: SynthIn) -> tuple[list[str], list[str]]:
+    from .filings import holdings_symbols
+    from .synthesis import week_ends
+    if body.symbols:
+        syms = [s.strip().upper() for s in body.symbols if s and s.strip()]
+    else:
+        rows = [r for r in body.stocks if str(r.get("symbol", "")).strip()]
+        syms = sorted({str(r["symbol"]).strip().upper() for r in rows
+                       if str(r.get("status", "")).strip().lower() in ("held", "", "watch")} | set(holdings_symbols(st)))
+    today = date.fromisoformat(body.end) if body.end else date.today()
+    return syms, week_ends(today, body.weeks)
+
+
+def _synth_off(st: Store) -> dict | None:
+    s = st.settings()
+    if not (s.synthesis_enabled and s.analysis_enabled):
+        return {"ok": False, "reason": "disabled",
+                "message": "The weekly synthesis is switched off. Turn on from the Mac: settings --synthesis-enabled on (analysis must be on too)"}
+    return None
+
+
+@app.post("/synthesis/prepare", dependencies=[Depends(auth)])
+def synthesis_prepare(body: SynthIn):
+    """Which weeks and stocks, and which stocks need a fresh news search (fewer than 2 archived articles in a week)."""
+    from .synthesis import news_gaps
+    st = store()
+    off = _synth_off(st)
+    if off:
+        return off
+    _remember_sectors(body.sectors)
+    syms, ends = _synth_plan(st, body)
+    return {"ok": True, "ends": ends, "symbols": syms, "search": news_gaps(journal(), syms, ends), "chat_id": body.chat_id,
+            "fresh": body.fresh}
+
+
+@app.post("/synthesis/run", dependencies=[Depends(auth)])
+def synthesis_run(body: SynthIn):
+    """Queue the weeks, run them now (waiting for another AI run to finish if needed), and return the messages."""
+    import time as _t
+    from . import ai, analyst
+    from .synthesis import digest, queue_weeks
+    st = store()
+    off = _synth_off(st)
+    if off:
+        return off
+    syms, ends = _synth_plan(st, body)
+    j = journal()
+    queue_weeks(j, syms, ends, fresh=body.fresh)
+    deadline = _t.monotonic() + max(0, body.wait_seconds)
+    while True:
+        out = ai.run(st, j, analyst.HANDLERS, limit=len(syms) * len(ends) + 5)
+        if not out.get("already_running") or _t.monotonic() > deadline:
+            break
+        _t.sleep(15)
+    return {"ok": True, "run": {k: v for k, v in out.items() if k != "errors"}, "chat_id": body.chat_id, **digest(st, j, syms, ends)}
 
 
 @app.post("/ai/run", dependencies=[Depends(auth)])

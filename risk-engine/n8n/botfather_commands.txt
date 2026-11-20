@@ -20,5 +20,8 @@ results - A stock's quarterly numbers: STOCK [quarters]
 mgmt - What management said: STOCK [quarters]
 reports - A stock's analyses: STOCK [n]
 full - A full analysis as a file: A12 or STOCK mgmt
+synth - Weekly synthesis now: STOCK [weeks]
+thesis - Check your reasons against the latest evidence: STOCK
+card - Monthly report card: [month]
 login - Get the Kite login link
 help - Show all commands

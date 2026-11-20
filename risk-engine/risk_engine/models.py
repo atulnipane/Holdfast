@@ -27,6 +27,11 @@ class Settings:
     filings_enabled: bool = False       # 6B: NSE filings, results, calendar, corporate actions
     analysis_enabled: bool = False      # 6C: Gemini analyses (management view, promises, story check)
     adjust_corporate_actions: bool = False  # adjust prices, trades and stops for bonuses and splits (off until verified)
+    # v0.8 (Stage 7) switches: each goes live off and is switched on after its check (decision Q23)
+    card_enabled: bool = False          # /card and the first-Saturday report card
+    sector_enabled: bool = False        # daily NSE index closes with the stop check; sector lines
+    thesis_enabled: bool = False        # the thesis check (weekly in the synthesis, after each new result, on request)
+    synthesis_enabled: bool = False     # the weekly synthesis (holdings and watchlist)
     # Stage 6A numbers (decision register 6A): change from the Mac with `settings --set name=value`
     dedupe_minutes: int = 2             # the same message text within this many minutes is stored once
     reason_max_words: int = 100         # a longer reason is refused (you are asked to shorten it)

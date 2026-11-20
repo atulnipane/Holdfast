@@ -13,7 +13,7 @@ from .documents import DocumentService, split_pages
 from .journal import Journal, ist_now
 
 PROMPT_VERSION = {"filing_summary": "fs-1", "results_analysis": "ra-1", "results_from_pdf": "rp-1", "mgmt_view": "mv-1",
-                  "mgmt_part": "mvp-1"}
+                  "mgmt_part": "mvp-1", "thesis_check": "tc-1", "synthesis": "sy-1"}
 DISCLAIMER = "_AI interpretation, not a recommendation._"
 STATUSES = {"met", "on_track", "missed", "dropped"}
 SECTIONS = ["past_explained", "guidance", "capex", "balance_sheet", "demand", "risks", "analyst_pushback"]
@@ -164,7 +164,19 @@ def results_analysis(store, journal: Journal, caller, job, payload) -> dict:
                                PROMPT_VERSION["results_analysis"], inputs=[f"results:{r['period_end']}:{r['basis']}" for r in rows],
                                period=period)
     updated = apply_promise_updates(journal, data.get("promise_updates"), aid)
+    _thesis_after(store, journal, sym, "new result")
     return {"analysis": aid, "model": model, "promises_updated": updated}
+
+
+def _thesis_after(store, journal: Journal, symbol: str, trigger: str):
+    """V8-6: a new result or management view of a holding with reasons queues its thesis check at once."""
+    from .filings import holdings_symbols
+    from .synthesis import queue_thesis
+    try:
+        if symbol in holdings_symbols(store):
+            queue_thesis(store, journal, symbol, trigger)
+    except Exception:                       # never fails the analysis that triggered it
+        pass
 
 
 # ======================================================================================
@@ -310,6 +322,7 @@ def mgmt_view(store, journal: Journal, caller, job, payload) -> dict:
                            "updated_at) VALUES (?,?,?,?,?,?,?,?,?)", (sym, quarter, p.get("metric"), p.get("target"),
                            p.get("horizon"), p.get("quote"), p.get("page"), aid, ist_now().isoformat(timespec="seconds")))
     journal.db.commit()
+    _thesis_after(store, journal, sym, "new management view")
     return {"analysis": aid, "model": model, "parts": len(parts), "urls": used, "promises": len(data["promises"])}
 
 
@@ -320,8 +333,10 @@ def story_check(store, journal: Journal, caller, job, payload) -> dict:
     return {"skipped": "story check triggers not configured"}
 
 
+from .synthesis import synthesis_job, thesis_job  # noqa: E402  (v0.8; imports analyst lazily, no cycle)
+
 HANDLERS = {"filing_summary": filing_summary, "results_analysis": results_analysis, "results_from_pdf": results_from_pdf,
-            "mgmt_view": mgmt_view, "story_check": story_check}
+            "mgmt_view": mgmt_view, "story_check": story_check, "thesis_check": thesis_job, "synthesis": synthesis_job}
 
 
 # ======================================================================================

@@ -289,6 +289,79 @@ def cmd_brief(a):
     print(re.sub(r"<[^>]+>", "", text))
 
 
+def cmd_synth(a):
+    """v0.8 from the Mac: a thesis check, or the weekly synthesis for some stocks and weeks (archived news only)."""
+    import re
+    from datetime import date
+    from . import ai, analyst
+    from .synthesis import digest, queue_thesis, queue_weeks, reasons, week_ends
+    st, j = Store(a.db), _journal(a)
+    s = st.settings()
+    if a.cmd == "thesis":
+        sym = a.symbol.upper()
+        if not s.thesis_enabled:
+            sys.exit("The thesis check is off: settings --thesis-enabled on")
+        if not reasons(j, sym):
+            sys.exit(f"No reason recorded for {sym}: record one with /reason or /why first.")
+        queue_thesis(st, j, sym, "manual", priority=0)
+        out = ai.run(st, j, analyst.HANDLERS, limit=1)
+        if out.get("already_running"):
+            sys.exit("Another AI run is in progress; the check is queued and runs next.")
+        a_ = j.analyses(sym, kind="thesis", limit=1)
+        print(a_[0]["summary_text"] + f"\nFull: /full_{a_[0]['id']}" if a_ and out["done"] else f"Not done: {out['errors'] or out}")
+        return
+    if not (s.synthesis_enabled and s.analysis_enabled):
+        sys.exit("The weekly synthesis is off: settings --synthesis-enabled on (and analysis on)")
+    syms = [x.upper() for x in a.symbols]
+    ends = week_ends(date.fromisoformat(a.end) if a.end else date.today(), a.weeks)
+    queue_weeks(j, syms, ends, fresh=a.fresh)
+    out = ai.run(st, j, analyst.HANDLERS, limit=len(syms) * len(ends) + 5)
+    if out.get("already_running"):
+        sys.exit("Another AI run is in progress; the weeks are queued and run next (or try again in a few minutes).")
+    for m in digest(st, j, syms, ends)["messages"]:
+        print(re.sub(r"<[^>]+>", "", m) + "\n")
+    for e in out["errors"]:
+        print(f"  error #{e['job']} {e['kind']} {e['symbol']}: {e['error']}")
+
+
+def cmd_card(a):
+    """v0.8: the report card for a month, printed in full (the same card /card stores and sends)."""
+    from datetime import date
+    from .card import card_data, parse_month, render_markdown
+    month, err = parse_month(a.month, date.today())
+    if err:
+        sys.exit("Give a month like 2026-11, nov, or this.")
+    print(render_markdown(card_data(Store(a.db), _journal(a), month, date.today())))
+
+
+def cmd_sector(a):
+    """v0.8: NSE index closes (download, list the valid names) and the sector index set for each stock."""
+    from datetime import date, timedelta
+    from . import sector
+    st = Store(a.db)
+    if a.cmd == "index-backfill":
+        since = date.fromisoformat(a.since)
+        n = sector.fetch_range(st, since, date.today() - timedelta(days=1), log=print)
+        print(f"index-backfill: {n} day(s) stored; {len(sector.days(st))} day(s) in total")
+        return
+    names = sector.names(st)
+    if not names:
+        sys.exit("No index closes stored yet. Run: index-backfill --since 2024-01-01 (or switch sector on and wait for the stop check).")
+    j = _journal(a)
+    mapping = j.get_meta(sector.SECTOR_MAP) or {}
+    print("Sector index set for each stock (from the Stock Names sheet, column sector_index):")
+    for sym in sorted(mapping):
+        print(f"  {sym:12} {mapping[sym]}")
+    if not mapping:
+        print("  (none yet: fill the sector_index column; n8n sends it with the next filings fetch)")
+    unknown = j.get_meta("sector_map_unknown") or {}
+    for sym, name in sorted(unknown.items()):
+        print(f"  {sym:12} '{name}' is not an NSE index name: copy one from the list below")
+    print(f"\nValid index names ({len(names)}), copy exactly:")
+    for n in names:
+        print("  " + n)
+
+
 def cmd_ai(a):
     """6C from the Mac: run the queue, show its state, queue analyses, and summarise older filings on request."""
     from . import ai, analyst
@@ -591,7 +664,8 @@ def cmd_documents(a):
     print(f"  stored: {d['n']} documents, {d['r'] or 0} readable, {d['w'] or 0:,} words")
 
 
-SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions")
+SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions", "card_enabled",
+            "sector_enabled", "thesis_enabled", "synthesis_enabled")
 NUMBERS = {"dedupe_minutes": int, "reason_max_words": int, "prompt_days": int, "prompt_max": int,
            "article_timeout": int, "article_pause": float, "article_max_attempts": int, "article_min_words": int,
            "noreason_sold_days": int, "snapshot_cutoff": str, "journal_busy_seconds": int,
@@ -700,6 +774,16 @@ def main(argv=None):
     x.add_argument("--watchlist", help="comma-separated watchlist symbols"); x.add_argument("--weekly", action="store_true",
                    help="the Saturday filings opening instead"); x.set_defaults(f=cmd_brief)
     sub.add_parser("ai-status", help="AI queue, today's usage per model, jobs being retried").set_defaults(f=cmd_ai)
+    x = sub.add_parser("thesis", help="v0.8: run a thesis check for one stock now"); x.add_argument("symbol")
+    x.set_defaults(f=cmd_synth)
+    x = sub.add_parser("synth", help="v0.8: weekly synthesis for some stocks now (archived news only)")
+    x.add_argument("symbols", nargs="+"); x.add_argument("--weeks", type=int, default=1); x.add_argument("--end")
+    x.add_argument("--fresh", action="store_true", help="re-do weeks already done"); x.set_defaults(f=cmd_synth)
+    x = sub.add_parser("card", help="v0.8: the report card for a month, in full"); x.add_argument("month", nargs="*")
+    x.set_defaults(f=cmd_card)
+    x = sub.add_parser("index-backfill", help="v0.8: download NSE index closes since a date")
+    x.add_argument("--since", default="2024-01-01"); x.set_defaults(f=cmd_sector)
+    sub.add_parser("sector-indices", help="v0.8: valid NSE index names, and the sector index set per stock").set_defaults(f=cmd_sector)
     sub.add_parser("ai-cancelled", help="AI jobs stopped for good (never run again)").set_defaults(f=cmd_ai)
     x = sub.add_parser("ai-calls", help="Every request sent to Gemini: list, or one in full with --show")
     x.add_argument("--job", type=int); x.add_argument("--limit", type=int, default=20)

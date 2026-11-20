@@ -17,12 +17,17 @@ const link = `<a href="${loginUrl.replace(/&/g, '&amp;')}">👉 Tap here to log 
 const kiteCommands = ['/portfolio', '/alerts'];
 const sheetCommands = ['/news', '/watch', '/unwatch', '/watchlist'];
 const engineCommands = ['/size', '/stop', '/risk', '/review', '/why', '/reason', '/noreason', '/day', '/history', '/alertstats',
-                        '/calendar', '/filings', '/results', '/mgmt', '/reports', '/full'];   // answered by the risk engine
+                        '/calendar', '/filings', '/results', '/mgmt', '/reports', '/full', '/card', '/thesis'];   // answered by the risk engine
+const weeks = Math.max(1, Math.min(parseInt(parts[2], 10) || 1, 8));   // /synth STOCK [weeks], v0.8
 
 let route = 'reply';
 let text = '';
 if (engineCommands.includes(command) || /^\/full_a\d+$/.test(command)) {   // /full_A12 carries its ID
   route = 'engine';
+} else if (command === '/synth' && arg) {   // v0.8: news search in n8n, synthesis in the engine (Kite – Weekly Synthesis)
+  route = 'synth';
+} else if (command === '/synth') {
+  text = 'Please add a stock symbol, for example:\n<code>/synth ASIANPAINT</code> or <code>/synth ASIANPAINT 3</code> (weeks, up to 8)';
 } else if (kiteCommands.includes(command)) {
   route = 'kite';
 } else if (sheetCommands.includes(command) && !(['/watch', '/unwatch'].includes(command) && !arg)) {
@@ -75,6 +80,9 @@ if (engineCommands.includes(command) || /^\/full_a\d+$/.test(command)) {   // /f
     '/mgmt STOCK [quarters] · what management said, and their delivery record',
     '/reports STOCK [n] · the latest analyses (10)',
     '/full_A12 · the full analysis as a file (also /full STOCK mgmt)',
+    '/synth STOCK [weeks] · weekly synthesis now: what happened, thesis, sector (1 week, up to 8)',
+    '/thesis STOCK · check your reasons against the latest evidence',
+    '/card [month] · monthly report card (last month; /card this, /card 2026-11)',
     '',
     '/login · get the Kite login link',
     '/help · show this list'
@@ -82,7 +90,7 @@ if (engineCommands.includes(command) || /^\/full_a\d+$/.test(command)) {   // /f
 }
 
 return [{ json: {
-  authorized, command, arg, chatId, replyTo: msg.message_id, route,
+  authorized, command, arg, weeks, chatId, replyTo: msg.message_id, route,
   isPortfolio: route === 'kite',
   isEngine: route === 'engine',
   needsSheet: route === 'sheet',

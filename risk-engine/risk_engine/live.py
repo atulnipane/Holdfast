@@ -422,6 +422,25 @@ def handle_command(store, text: str, today: date | None = None, journal=None) ->
             return "No filings stored yet: the filings fetch has not run."
         return {"/calendar": delivery.cmd_calendar, "/filings": delivery.cmd_filings,
                 "/results": delivery.cmd_results}[cmd](store, jr, args, today)
+    if cmd == "/thesis":
+        from .capture import journal_for
+        from .synthesis import queue_thesis, reasons
+        if not store.settings().thesis_enabled:
+            return "The thesis check is switched off. Turn on from the Mac: <code>settings --thesis-enabled on</code>"
+        if not args:
+            return "Usage: <code>/thesis ASIANPAINT</code>"
+        jr = journal if journal is not None else journal_for(store, create=False)
+        sym = args[0].upper()
+        if jr is None or not reasons(jr, sym):
+            return f"No reason recorded for {esc(sym)} yet: <code>/noreason</code> lists the orders, <code>/reason T12 why</code> records one."
+        queue_thesis(store, jr, sym, "manual", priority=0)
+        return (f"🔎 Thesis check for <b>{esc(sym)}</b> started. It usually takes 1–2 minutes; it arrives in the next brief or "
+                f"stop check, or ask <code>/reports {esc(sym)}</code>.")
+    if cmd == "/card":
+        from .capture import journal_for
+        from .card import cmd_card
+        jr = journal if journal is not None else journal_for(store, create=False)
+        return cmd_card(store, jr, args, today)
     if cmd in ("/day", "/history", "/alertstats"):
         from . import timeline
         from .capture import journal_for
