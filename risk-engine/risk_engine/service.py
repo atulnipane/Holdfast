@@ -1,8 +1,10 @@
 """HTTP API used by n8n (and later the web app). Private: reachable only inside Docker and from this Mac."""
 from __future__ import annotations
 
+import contextvars
 import os
 import threading
+from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Optional
 
@@ -25,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.7.0-wip")
+app = FastAPI(title="Risk engine", version="0.7.1")
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()
@@ -35,9 +37,40 @@ def store() -> Store:
     return Store(DB_PATH)
 
 
-def journal() -> Journal:
-    """journal.db (and the reports folder) live next to risk.db in the data volume."""
-    return Journal(JOURNAL_PATH or str(Path(DB_PATH).with_name("journal.db")))
+_opened_journals: contextvars.ContextVar = contextvars.ContextVar("opened_journals", default=None)
+
+
+def _journal_path() -> str:
+    return JOURNAL_PATH or str(Path(DB_PATH).with_name("journal.db"))
+
+
+def journal(timeout: float | None = None) -> Journal:
+    """journal.db (and the reports folder) live next to risk.db in the data volume. Inside a request or a background
+    job the connection is closed when it ends (`_journal_scope`), so no write can stay open and lock the journal."""
+    j = Journal(_journal_path(), timeout=store().settings().journal_busy_seconds if timeout is None else timeout)
+    opened = _opened_journals.get()
+    if opened is not None:
+        opened.append(j)
+    return j
+
+
+@contextmanager
+def _journal_scope():
+    """Every journal opened inside is closed at the end (DF-3, 20 Nov: an unclosed connection kept journal.db locked)."""
+    opened: list[Journal] = []
+    token = _opened_journals.set(opened)
+    try:
+        yield
+    finally:
+        _opened_journals.reset(token)
+        for j in opened:
+            j.close()
+
+
+@app.middleware("http")
+async def _close_journals_after_request(request, call_next):
+    with _journal_scope():
+        return await call_next(request)
 
 
 def auth(x_engine_key: Optional[str] = Header(default=None)):
@@ -80,6 +113,10 @@ def sync(prices: bool = True):
     try:
         out = run_sync(st, KiteClient(KITE_API_KEY, sess["access_token"]), fetch_prices=prices, journal=j,
                        filings_journal=fj)
+        if j is not None:                                                 # bring back failed journal writes (DF-4)
+            replay_line = _replay_failed_writes(st)
+            if replay_line:
+                out["message"] += f"\n\n{replay_line}"
         if capture_note:                                                  # the journal could not be opened: say so, carry on
             out["issues"].append(capture_note)
             out["message"] += f"\n\n⚠️ {capture_note}"
@@ -87,6 +124,31 @@ def sync(prices: bool = True):
     except KiteError as e:
         return {"ok": False, "reason": "kite_error", "detail": str(e),
                 "message": f"⚠️ Stop check failed: Kite said {e}. Try logging in again."}
+
+
+REPLAY_TIMEOUT = 2.0          # seconds each replayed write waits for a lock (the stop check must not be held up)
+REPLAY_BUDGET = 15.0          # seconds for the whole replay; what is left waits for the next stop check
+
+
+def _replay_failed_writes(st: Store) -> str | None:
+    """Replay the writes saved in failed/ (decision DF-4, engine part). Returns a line for the stop-check message when
+    anything was replayed or is still failing; None when there was nothing to do. Never raises."""
+    import html as _html
+    from . import capture
+    folder = capture.failure_folder(DB_PATH)
+    if folder is None:
+        return None
+    try:
+        r = capture.replay_failures(st, journal(timeout=REPLAY_TIMEOUT), folder, budget_seconds=REPLAY_BUDGET)
+    except Exception as e:
+        return "⚠️ " + _html.escape(capture.problem("replaying failed journal writes", e), quote=False)
+    if not r["replayed"] and not r["still_failing"]:
+        return None
+    line = f"🔁 Journal: {r['replayed']} failed write{'s' if r['replayed'] != 1 else ''} brought back"
+    if r["still_failing"]:
+        line += (f"; ⚠️ {r['still_failing']} still failing (on the Mac: <code>eng journal-replay --list</code>; "
+                 f"they are tried again at the next stop check)")
+    return line
 
 
 def _capture_journal(st: Store):
@@ -238,12 +300,13 @@ def _run_filings(kind: str, symbols: list[str], mode: str, isin_map: dict):
         return {"ok": False, "reason": "already_running"}
     _filings["running"] = True
     try:
-        svc = FilingsService(journal(), isin_map=isin_map)
-        out = svc.fetch(symbols, mode=mode) if kind == "fetch" else svc.backfill(symbols, round_=mode)
-        out["kind"] = kind
-        _filings["last"] = out
-        _after_filings(kind, out, symbols)
-        return out
+        with _journal_scope():
+            svc = FilingsService(journal(), isin_map=isin_map)
+            out = svc.fetch(symbols, mode=mode) if kind == "fetch" else svc.backfill(symbols, round_=mode)
+            out["kind"] = kind
+            _filings["last"] = out
+            _after_filings(kind, out, symbols)
+            return out
     except Exception as e:                                  # reported, never fatal
         _filings["last"] = {"kind": kind, "error": f"{type(e).__name__}: {e}"}
         return _filings["last"]
@@ -423,7 +486,8 @@ def _start_article_downloads(st: Store) -> bool:
     def work():
         _articles["running"] = True
         try:
-            _articles["last"] = articles.run(journal(), settings, limit=500)
+            with _journal_scope():
+                _articles["last"] = articles.run(journal(), settings, limit=500)
         except Exception as e:                                   # reported, never fatal
             _articles["last"] = {"error": f"{type(e).__name__}: {e}"}
             from . import capture
@@ -577,7 +641,8 @@ def _start_ai(st: Store) -> bool:
     def work():
         _ai["running"] = True
         try:
-            _ai["last"] = ai.run(store(), journal(), analyst.HANDLERS)
+            with _journal_scope():
+                _ai["last"] = ai.run(store(), journal(), analyst.HANDLERS)
         except Exception as e:
             _ai["last"] = {"error": f"{type(e).__name__}: {e}"}
             from . import capture

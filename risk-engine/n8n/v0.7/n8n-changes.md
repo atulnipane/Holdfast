@@ -113,6 +113,15 @@ Conditions: column `key`, value `{{ $('Get Waiting').item.json.key }}`. The stat
 
 Capture switched off (`reason: disabled`) gives no warning. A message the engine kept is recorded in `journal_failed` with status `engine_kept` and is not resent by n8n (the engine's copy is replayed instead). The limit of 3 warnings a day covers both kinds.
 
+**c) Stock Research: warning when the article archive fails** (answer 7 b, 20 Nov; do it after v0.7.1 is deployed, because the warning says the next stop check brings the articles back). Workflow **Kite – Stock Research**:
+
+1. Paste `paste/stock-research-df4.json` (nodes **Archive Failed?** and **Warn Archive Failed**, already joined).
+2. Draw **Archive Articles → Archive Failed?**.
+3. **Warn Archive Failed**: Credential = your Telegram bot (Kite Monitor Bot).
+4. Save.
+
+It warns when the engine did not answer (the articles of that run are not archived) or answered but could not store them (kept by the engine, brought back at the next stop check). Capture switched off gives no warning. One warning per research run at most; it has no daily limit (**Review**: archive failures are rare after v0.7.1).
+
 ## What I could not copy from your instance (check these two nodes)
 
 Your workflows contain no example of these, so they follow n8n's documented format but have not been seen by your n8n yet:

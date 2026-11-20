@@ -10,10 +10,13 @@ import html
 import json
 import logging
 import re
+import threading
+import time
 import traceback
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 from .journal import Journal, ist_now
 from .telegram_import import SKIP_KINDS, _clean, classify, find_symbols
@@ -37,7 +40,7 @@ def journal_for(store, create: bool = True) -> Journal | None:
         p = Path(store.path).with_name("journal.db")
         if not create and not p.exists():
             return None
-        j = Journal(p)
+        j = Journal(p, timeout=store.settings().journal_busy_seconds)
     store._journal = j
     return j
 
@@ -109,12 +112,15 @@ def save_failure(folder: Path | None, what: str, payload: dict, e: Exception) ->
         return None
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        with open(folder / "journal-failures.jsonl", "a", encoding="utf-8") as f:
+        with _failures_file_lock, open(folder / "journal-failures.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
         return fid
     except OSError as e2:
         log.error("could not save the failed write either: %s", e2)
         return None
+
+
+_failures_file_lock = threading.Lock()     # appends and the replay's rewrite of journal-failures.jsonl, in one process
 
 
 def read_failures(folder: Path) -> list[dict]:
@@ -143,11 +149,18 @@ def replay_one(store, journal: Journal, payload: dict) -> None:
         raise ValueError(f"unknown payload kind {kind!r}")
 
 
-def replay_failures(store, journal: Journal, folder: Path) -> dict:
-    """Retry every saved write. Successes are removed from the file; failures stay, with the new error."""
+def replay_failures(store, journal: Journal, folder: Path, budget_seconds: float | None = None,
+                    clock: Callable[[], float] = time.monotonic) -> dict:
+    """Retry every saved write. Successes are removed from the file; failures stay, with the new error.
+    `budget_seconds`: stop trying once this much time has passed; the rest stay as they are, for the next replay.
+    Writes saved while the replay runs are kept (the file is re-read before it is rewritten)."""
     entries = read_failures(folder)
     done, kept = 0, []
+    start = clock()
     for e in entries:
+        if budget_seconds is not None and clock() - start > budget_seconds:
+            kept.append(e)
+            continue
         try:
             replay_one(store, journal, e["payload"])
             done += 1
@@ -156,10 +169,14 @@ def replay_failures(store, journal: Journal, folder: Path) -> dict:
                      traceback="".join(traceback.format_exception(type(x), x, x.__traceback__)),
                      last_try=now_ist().isoformat(timespec="seconds"))
             kept.append(e)
+    still = len(kept)
     if entries:
-        (folder / "journal-failures.jsonl").write_text(
-            "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n" for e in kept), encoding="utf-8")
-    return {"replayed": done, "still_failing": len(kept)}
+        with _failures_file_lock:
+            seen = {e["id"] for e in entries}
+            kept += [e for e in read_failures(folder) if e["id"] not in seen]      # saved during the replay: kept, not counted
+            (folder / "journal-failures.jsonl").write_text(
+                "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n" for e in kept), encoding="utf-8")
+    return {"replayed": done, "still_failing": still}
 
 
 def problem(what: str, e: Exception, today: date | None = None) -> str:
@@ -431,9 +448,10 @@ def cmd_why(store, journal: Journal | None, args: list[str]) -> str:
     return add_reason(store, journal, symbol, " ".join(rest), side)["message"]
 
 
-def reason_prompts(store, journal: Journal, today: date, positions: list[dict]) -> list[str]:
+def reason_prompts(store, journal: Journal, today: date, positions: list[dict], sent: bool = True) -> list[str]:
     """Lines for the stop check: each recent ORDER without a reason, with its reference (decision 6A-11c), plus a
-    one-time note pointing to /noreason for holdings that have orders without a reason."""
+    one-time note pointing to /noreason for holdings that have orders without a reason.
+    `sent=False` (a check run from the Mac, not sent to Telegram): the one-time note is not used up (DF-1)."""
     st = store.settings()
     os_ = with_refs(journal, orders(store.trades()))
     done = explained_refs(journal, os_)
@@ -447,5 +465,6 @@ def reason_prompts(store, journal: Journal, today: date, positions: list[dict]) 
             out.append(f"• {len(missing)} stock{'s' if len(missing) != 1 else ''} you hold ha{'ve' if len(missing) != 1 else 's'} "
                        f"orders with no recorded reason ({esc(', '.join(missing[:12]))}{'…' if len(missing) > 12 else ''}). "
                        f"When you have time: <code>/noreason</code> (sent once)")
-            journal.set_meta("why_backfill_sent", today.isoformat())      # only once it has actually been shown
+            if sent:
+                journal.set_meta("why_backfill_sent", today.isoformat())  # only once it has actually been shown
     return out

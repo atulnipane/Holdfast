@@ -100,15 +100,31 @@ now = lambda: ist_now().isoformat(timespec="seconds")
 
 
 class Journal:
-    def __init__(self, path: str | Path, reports_dir: str | Path | None = None):
+    def __init__(self, path: str | Path, reports_dir: str | Path | None = None, timeout: float = 30.0):
+        """`timeout`: seconds a write waits for another writer to finish before "database is locked"
+        (setting journal_busy_seconds; SQLite's own default is 5)."""
         self.path = str(path)
-        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=timeout)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self._migrate()
         if reports_dir is None:
             reports_dir = None if self.path == ":memory:" else Path(self.path).with_name("reports")
         self.reports_dir = Path(reports_dir) if reports_dir else None
+
+    def close(self):
+        """Close the connection now. Python only frees an unused SQLite connection at its next garbage collection,
+        which can take hours on a quiet server; any write left open on it keeps journal.db locked (DF-3, 20 Nov)."""
+        try:
+            self.db.close()
+        except sqlite3.Error:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     MIGRATIONS = {"messages": {"html": "TEXT"}, "decisions": {"order_ref": "TEXT"},
                   "snapshots": {"taken_at": "TEXT", "final": "INTEGER DEFAULT 1"},
@@ -138,6 +154,7 @@ class Journal:
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (sent_at, workflow, kind, json.dumps(sorted(set(symbols or []))), text, telegram_id, source, fp, html))
         if not cur.rowcount:
+            self.db.commit()           # a skipped duplicate still opened a write: end it, or journal.db stays locked (DF-3)
             return None
         mid = cur.lastrowid
         self.db.executemany("INSERT OR IGNORE INTO message_symbols VALUES (?,?)", [(mid, s) for s in set(symbols or [])])

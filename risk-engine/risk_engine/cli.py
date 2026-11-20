@@ -168,7 +168,7 @@ def cmd_sync(a):
     from . import capture
     j = capture.journal_for(st) if st.settings().capture_enabled else None
     out = run_sync(st, KiteClient(key, sess["access_token"]), fetch_prices=not a.no_prices, log=print,
-                   force_review=a.review, journal=j)
+                   force_review=a.review, journal=j, sent=False)       # not sent to Telegram: not logged (DF-1)
     print(out["steps"])
     for p in out["positions"]:
         print(f"{p['symbol']:12} {p['action']:7} {p['advice']}")
@@ -505,7 +505,7 @@ def cmd_command(a):
 def _journal(a):
     from pathlib import Path
     from .journal import Journal
-    return Journal(Path(a.db).with_name("journal.db"))
+    return Journal(Path(a.db).with_name("journal.db"), timeout=Store(a.db).settings().journal_busy_seconds)
 
 
 def cmd_filings(a):
@@ -558,7 +558,7 @@ def cmd_documents(a):
 SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions")
 NUMBERS = {"dedupe_minutes": int, "reason_max_words": int, "prompt_days": int, "prompt_max": int,
            "article_timeout": int, "article_pause": float, "article_max_attempts": int, "article_min_words": int,
-           "noreason_sold_days": int, "snapshot_cutoff": str}     # settings --set name=value
+           "noreason_sold_days": int, "snapshot_cutoff": str, "journal_busy_seconds": int}     # settings --set name=value
 
 
 def cmd_settings(a):

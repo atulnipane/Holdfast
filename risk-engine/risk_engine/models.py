@@ -37,6 +37,7 @@ class Settings:
     article_max_attempts: int = 3       # a download that fails for a temporary reason is retried this many times in total
     article_min_words: int = 50         # fewer words than this on a page means "no article text found"
     noreason_sold_days: int = 30        # /noreason also lists sales from this many days back (decision 6A-11b)
+    journal_busy_seconds: int = 30      # a journal write waits this long for another writer before failing (v0.7.1)
     snapshot_cutoff: str = "16:15"      # Indian time: runs from here on make the day's snapshot final (decision O-2)
     # Stage 6C: Gemini on the free tier (decisions C3, R8, R9, Q17). Limits from your AI Studio table: model -> [RPM, RPD]
     ai_flash_models: list = field(default_factory=lambda: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash"])

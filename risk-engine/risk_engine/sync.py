@@ -142,9 +142,12 @@ def reconcile(store: Store, evaluated, holdings_isins: dict[str, dict], traded_t
 # ---------- the daily sync ----------
 
 def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_prices: bool = True,
-             log=lambda *_: None, force_review: bool = False, journal=None, filings_journal=None) -> dict:
+             log=lambda *_: None, force_review: bool = False, journal=None, filings_journal=None,
+             sent: bool = True) -> dict:
     """`journal`: pass a Journal to capture (daily snapshot, reason prompts, the message log). Capture can never
-    break the stop check: any failure there is reported as a note in the message and the check carries on."""
+    break the stop check: any failure there is reported as a note in the message and the check carries on.
+    `sent=False`: the message is not going to Telegram (`sync` run from the Mac), so it is not logged as sent and
+    the one-time reasons note is not used up (DF-1, found 19 Nov)."""
     today = today or date.today()
     now = datetime.now().isoformat(timespec="seconds")
     summary = {"ok": True, "as_of": now, "steps": {}, "issues": [], "positions": []}
@@ -216,7 +219,7 @@ def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_
                                                       "final": (taken.hour, taken.minute) >= (h, m)}, e)
             summary["issues"].append(capture.problem("snapshot", e, today))
         try:
-            summary["why_prompts"] = capture.reason_prompts(store, journal, today, summary["positions"])
+            summary["why_prompts"] = capture.reason_prompts(store, journal, today, summary["positions"], sent=sent)
         except Exception as e:
             summary["issues"].append(capture.problem("reason prompts", e, today))
     if filings_journal is not None:                         # 6B: filings today (never breaks the stop check either)
@@ -227,7 +230,7 @@ def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_
             from . import capture
             summary["issues"].append(capture.problem("filings section", e, today))
     summary["message"] = telegram_message(summary, today, s)
-    if journal is not None:
+    if journal is not None and sent:
         try:
             capture.log_message(journal, summary["message"], workflow="stop_check", kind="stop_check",
                                 known=capture.known_symbols(store, journal=journal), dedupe_minutes=s.dedupe_minutes)
