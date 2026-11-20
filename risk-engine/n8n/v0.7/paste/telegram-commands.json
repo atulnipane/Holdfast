@@ -1,0 +1,320 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Telegram Trigger').first().json.message?.text || '', workflow: 'you', chatId: $('Route Command').first().json.chatId, from_user: true } }];\n"
+      },
+      "id": "24c90301-167e-42f2-9978-bd7988065235",
+      "name": "Log Typed Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        0
+      ],
+      "id": "a55d9117-f1ba-4fc3-ac1c-9ef50f9a810a",
+      "name": "Log Typed Command"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Snapshot').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'telegram_commands', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "d3d6d6db-c2cc-4225-926f-a794a34aa6af",
+      "name": "Log Snapshot Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        160
+      ],
+      "id": "ddbdd06a-ece3-4893-a618-1a437c6ad54b",
+      "name": "Log Snapshot"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Route Command').first().json.text, workflow: 'telegram_commands', chatId: $('Route Command').first().json.chatId } }];\n"
+      },
+      "id": "d9b5fb70-3db4-4d51-a99c-d5d563bc7d50",
+      "name": "Log Reply Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        320
+      ],
+      "id": "e8420a77-29d9-42ec-b61f-17e42f9e6b35",
+      "name": "Log Reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Handle Sheet Command').first().json.text, workflow: 'telegram_commands', chatId: $('Route Command').first().json.chatId } }];\n"
+      },
+      "id": "0d9666b2-0acf-47c1-af51-780ce8235029",
+      "name": "Log Sheet Reply Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        480
+      ],
+      "id": "40aa8dff-35e5-409d-af45-bccc00258877",
+      "name": "Log Sheet Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "29484fac-b427-4a77-8141-460839996395",
+              "leftValue": "={{ !!$json.document }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0c015c85-f282-4526-9d78-e10a291fd058",
+      "name": "Has Document?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "document.base64",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "={{ $json.document.filename }}",
+          "mimeType": "text/markdown"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        620
+      ],
+      "name": "Make File",
+      "id": "082211c1-a854-4899-ba81-5bf80aadb6d1"
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "additionalFields": {
+          "caption": "={{ $('Engine Command').first().json.message }}",
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "829c2870-3337-4443-881e-9da8b85c1df3",
+      "name": "Send Document",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        620
+      ],
+      "webhookId": "4a9167b3-9216-560c-99f1-735b9e1f8773",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Log Typed Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Typed Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Snapshot Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Reply Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Sheet Reply Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Sheet Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Document?": {
+      "main": [
+        [
+          {
+            "node": "Make File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make File": {
+      "main": [
+        [
+          {
+            "node": "Send Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

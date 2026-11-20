@@ -1,0 +1,59 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Evaluate Alerts').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'intraday_monitor', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "52c1b6ad-722a-4c2c-9d9c-ce58c7f05c77",
+      "name": "Log Alerts Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        0
+      ],
+      "id": "dd554f78-9c50-4fee-8bb0-f79aea6eab9a",
+      "name": "Log Alerts"
+    }
+  ],
+  "connections": {
+    "Log Alerts Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

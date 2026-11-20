@@ -10,6 +10,7 @@ from .kite import KiteClient
 from .ledger import build_ledgers
 from .models import Trade
 from .rules import evaluate, heat
+from .journal import ist_now
 from .store import Store
 
 TICK = 0.05
@@ -141,7 +142,9 @@ def reconcile(store: Store, evaluated, holdings_isins: dict[str, dict], traded_t
 # ---------- the daily sync ----------
 
 def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_prices: bool = True,
-             log=lambda *_: None, force_review: bool = False) -> dict:
+             log=lambda *_: None, force_review: bool = False, journal=None, filings_journal=None) -> dict:
+    """`journal`: pass a Journal to capture (daily snapshot, reason prompts, the message log). Capture can never
+    break the stop check: any failure there is reported as a note in the message and the check carries on."""
     today = today or date.today()
     now = datetime.now().isoformat(timespec="seconds")
     summary = {"ok": True, "as_of": now, "steps": {}, "issues": [], "positions": []}
@@ -200,8 +203,42 @@ def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_
             "gtt": disaster_spec(v, s)})
     total, pct = heat([e["view"] for e in evaluated], s)
     summary["heat"] = {"rupees": total, "pct": pct, "cap": s.heat_cap}
+    if journal is not None:
+        from . import capture
+        failed = capture.failure_folder(store.path)
+        taken = capture.now_ist()
+        try:
+            summary["steps"]["snapshots"] = capture.record_snapshots(journal, summary, today, s.snapshot_cutoff, taken)
+        except Exception as e:                              # capture must never break the stop check
+            h, m = (int(x) for x in s.snapshot_cutoff.split(":"))
+            capture.save_failure(failed, "snapshot", {"kind": "snapshot", "rows": capture.snapshot_rows(summary, today),
+                                                      "taken_at": taken.isoformat(timespec="seconds"),
+                                                      "final": (taken.hour, taken.minute) >= (h, m)}, e)
+            summary["issues"].append(capture.problem("snapshot", e, today))
+        try:
+            summary["why_prompts"] = capture.reason_prompts(store, journal, today, summary["positions"])
+        except Exception as e:
+            summary["issues"].append(capture.problem("reason prompts", e, today))
+    if filings_journal is not None:                         # 6B: filings today (never breaks the stop check either)
+        try:
+            from .delivery import filings_section
+            summary["filings_lines"] = filings_section(store, filings_journal)
+        except Exception as e:
+            from . import capture
+            summary["issues"].append(capture.problem("filings section", e, today))
     summary["message"] = telegram_message(summary, today, s)
-    store.log_sync(True, {k: v for k, v in summary.items() if k != "message"})
+    if journal is not None:
+        try:
+            capture.log_message(journal, summary["message"], workflow="stop_check", kind="stop_check",
+                                known=capture.known_symbols(store, journal=journal), dedupe_minutes=s.dedupe_minutes)
+        except Exception as e:                              # the message is already built: add the note to it
+            capture.save_failure(capture.failure_folder(store.path), "stop-check message",
+                                 {"kind": "message", "text": summary["message"], "workflow": "stop_check",
+                                  "msg_kind": "stop_check", "sent_at": ist_now().isoformat(timespec="seconds")}, e)
+            note = capture.problem("stop-check message not logged", e, today)
+            summary["issues"].append(note)
+            summary["message"] += f"\n\n⚠️ {html.escape(note, quote=False)}"
+    store.log_sync(True, {k: v for k, v in summary.items() if k not in ("message", "why_prompts", "filings_lines")})
     return summary
 
 
@@ -226,6 +263,10 @@ def telegram_message(summary: dict, today: date, s=None) -> str:
                          f"({esc(b['how'])}). Reply <code>/stop {esc(b['symbol'])} PRICE</code> to set yours")
     if summary.get("review") is not None and s is not None:
         lines += ["", review_text(summary["review"], s, today)]
+    if summary.get("filings_lines"):
+        lines += summary["filings_lines"]
+    if summary.get("why_prompts"):
+        lines += ["", "✍️ <b>Your reasons</b> (so a later review knows why)"] + summary["why_prompts"]
     h = summary.get("heat", {})
     if not todo and not summary.get("sell_today") and not summary.get("new_buys") and summary.get("review") is None:
         lines += ["", f"✅ All {len(summary['positions'])} GTTs correct. Nothing to do."]

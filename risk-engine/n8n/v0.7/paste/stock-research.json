@@ -1,0 +1,116 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Messages').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'stock_research', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "11f7e72d-3ed6-4ae1-9a31-d057eb162302",
+      "name": "Log Messages Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        0
+      ],
+      "id": "3ce88937-c11a-4104-af7b-1d7101d30d4e",
+      "name": "Log Messages"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every article this run used goes to the engine's archive; the engine downloads each one in full (decisions 6A-7, 6A-8)\nconst prepared = $('Prepare Articles').all();\nconst rows = [];\n$input.all().forEach((it, idx) => {\n  const s = prepared[idx]?.json || {};\n  const summary = typeof it.json.text === 'string' ? it.json.text.replace(/SOURCES:[^\\n]*\\s*$/i, '').trim() : '';\n  for (const src of (s.sources || [])) {\n    let site = '';\n    try { site = new URL(src.url).hostname.replace(/^www\\./, ''); } catch (e) { site = ''; }\n    rows.push({ symbol: s.symbol, url: src.url, title: src.title, site, summary,\n                model: typeof it.json.model === 'string' ? it.json.model : '', mode: s.style || s.mode || '', run_id: String($execution.id) });\n  }\n});\nreturn [{ json: { articles: rows } }];\n"
+      },
+      "id": "cb4acccc-1967-4698-a026-73eeba6f5c69",
+      "name": "Build Archive",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/journal/articles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Archive Articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        160
+      ],
+      "id": "09baf4d9-31a0-4f72-a816-6cce4249d23e",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Log Messages Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Archive": {
+      "main": [
+        [
+          {
+            "node": "Archive Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Report').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "abfeb203-9dbe-4f76-b0e1-43c931b25895",
+      "name": "Log Report Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        0
+      ],
+      "id": "45792c74-d6d9-41cc-9d10-fe6662cc13eb",
+      "name": "Log Report"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Skip Notice').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "31a7c3f9-6cc0-4098-b8b7-811105a17720",
+      "name": "Log Skip Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        160
+      ],
+      "id": "8d22d598-6428-4dcd-b9ce-03a032a949ae",
+      "name": "Log Skip Notice"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Multi-day Check').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "551027b9-db83-4063-9b00-cc76135e704b",
+      "name": "Log Multi-day Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        320
+      ],
+      "id": "d4a58ac9-d3aa-4912-840a-415f7afbe266",
+      "name": "Log Multi-day Alert"
+    }
+  ],
+  "connections": {
+    "Log Report Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Skip Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Skip Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Multi-day Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Multi-day Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -16,11 +16,12 @@ const link = `<a href="${loginUrl.replace(/&/g, '&amp;')}">👉 Tap here to log 
 
 const kiteCommands = ['/portfolio', '/alerts'];
 const sheetCommands = ['/news', '/watch', '/unwatch', '/watchlist'];
-const engineCommands = ['/size', '/stop', '/risk', '/review'];   // answered by the risk engine
+const engineCommands = ['/size', '/stop', '/risk', '/review', '/why', '/reason', '/noreason', '/day', '/history', '/alertstats',
+                        '/calendar', '/filings', '/results', '/mgmt', '/reports', '/full'];   // answered by the risk engine
 
 let route = 'reply';
 let text = '';
-if (engineCommands.includes(command)) {
+if (engineCommands.includes(command) || /^\/full_a\d+$/.test(command)) {   // /full_A12 carries its ID
   route = 'engine';
 } else if (kiteCommands.includes(command)) {
   route = 'kite';
@@ -54,6 +55,26 @@ if (engineCommands.includes(command)) {
     '/stop STOCK PRICE · chart stop for your latest buy (or 14%, or clear)',
     '/risk · heat, largest risks, stops below breakeven',
     '/review · weekly review preview (today as the week\'s close)',
+    '',
+    '<b>Your journal</b>',
+    '/noreason [STOCK] · orders that have no reason yet, with their references (T41)',
+    '/reason T41 reason · record why for that order (once; up to 100 words)',
+    '/why STOCK reason · why you bought (your latest buy order)',
+    '/why STOCK sell reason · why you sold (your latest sale)',
+    '/why STOCK · show the reasons you recorded',
+    '/day DATE · your portfolio on any past date, e.g. /day 2024-06-14',
+    '/history STOCK [days] · one timeline: trades, stops, alerts, news, filings, your reasons',
+    '/alertstats [days] · which alerts were useful and which were noise',
+    '',
+    '<b>Filings and results</b>',
+    '/calendar [days] · results dates, board meetings, ex-dates (next 7 days)',
+    '/filings STOCK [days] · announcements (last 30 days)',
+    '/results STOCK [quarters] · quarterly numbers with year-on-year change (last 4)',
+    '',
+    '<b>Analysis</b>',
+    '/mgmt STOCK [quarters] · what management said, and their delivery record',
+    '/reports STOCK [n] · the latest analyses (10)',
+    '/full_A12 · the full analysis as a file (also /full STOCK mgmt)',
     '',
     '/login · get the Kite login link',
     '/help · show this list'

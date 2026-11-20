@@ -12,3 +12,4 @@ kite-fixtures/
 client_secret*.json
 manual_n8n_bak/
 Replay/
+/20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.txt

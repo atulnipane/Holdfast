@@ -22,6 +22,32 @@ class Settings:
     atr_k: float = 2.0                  # weekly ATR multiple (falls back to default_stop % without enough history)
     exit_closes: int = 2                # weekly closes below the thesis stop before selling (on Monday)
     disaster_r: float = 1.0             # the GTT sits this many R below the thesis stop
+    # Stage 6 switches: everything is OFF until you turn it on, in order (capture, filings, analysis)
+    capture_enabled: bool = False       # 6A: message log, article archive, daily snapshots, /why
+    filings_enabled: bool = False       # 6B: NSE filings, results, calendar, corporate actions
+    analysis_enabled: bool = False      # 6C: Gemini analyses (management view, promises, story check)
+    adjust_corporate_actions: bool = False  # adjust prices, trades and stops for bonuses and splits (off until verified)
+    # Stage 6A numbers (decision register 6A): change from the Mac with `settings --set name=value`
+    dedupe_minutes: int = 2             # the same message text within this many minutes is stored once
+    reason_max_words: int = 100         # a longer reason is refused (you are asked to shorten it)
+    prompt_days: int = 4                # the stop check asks about trades this many calendar days old or newer
+    prompt_max: int = 4                 # at most this many reason prompts in one message
+    article_timeout: int = 20           # seconds to wait for a news page
+    article_pause: float = 1.0          # seconds between article downloads
+    article_max_attempts: int = 3       # a download that fails for a temporary reason is retried this many times in total
+    article_min_words: int = 50         # fewer words than this on a page means "no article text found"
+    noreason_sold_days: int = 30        # /noreason also lists sales from this many days back (decision 6A-11b)
+    snapshot_cutoff: str = "16:15"      # Indian time: runs from here on make the day's snapshot final (decision O-2)
+    # Stage 6C: Gemini on the free tier (decisions C3, R8, R9, Q17). Limits from your AI Studio table: model -> [RPM, RPD]
+    ai_flash_models: list = field(default_factory=lambda: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash", "gemini-2.5-flash"])
+    ai_lite_models: list = field(default_factory=lambda: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"])
+    ai_limits: dict = field(default_factory=lambda: {
+        "gemini-3.5-flash-lite": [5, 500], "gemini-3.1-flash-lite": [15, 500], "gemini-3.8-flash": [5, 20],
+        "gemini-3.6-flash": [5, 20], "gemini-3-flash": [5, 20], "gemini-2.5-flash": [5, 20], "gemini-2.5-flash-lite": [10, 20]})
+    ai_doc_chars: int = 120000          # a document longer than this is read in parts, then combined
+    ai_max_attempts: int = 3            # a job that fails this many times stops and is reported
+    story_check_enabled: bool = False   # off until the triggers are decided (Q18)
+    ai_mgmt_wait_days: int = 7          # a presentation without its transcript waits up to this many days before analysis
 
     @property
     def stock_budget(self) -> float:

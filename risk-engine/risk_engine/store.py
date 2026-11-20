@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
 
+from . import adjust
 from .models import Settings, Trade
 
 SCHEMA = """
@@ -60,6 +61,8 @@ class Store:
         if prices_path is None:
             prices_path = ":memory:" if path == ":memory:" else str(Path(path).with_name("prices.db"))
         self.path, self.prices_path = path, str(prices_path)
+        self.action_source = None      # optional callable returning corporate-action dicts (tests); default reads journal.db
+        self._act_cache = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
@@ -86,6 +89,38 @@ class Store:
             self.db.commit()
             self.db.execute("DETACH DATABASE p")
             self.db.execute("VACUUM")
+
+    # ---- corporate-action adjustment (read-time only; OFF unless settings.adjust_corporate_actions) ----
+    def _read_actions(self) -> list[dict]:
+        """Bonus/split rows from journal.db next to risk.db, opened read-only; [] if there is no journal yet."""
+        if self.path == ":memory:":
+            return []
+        jp = Path(self.path).with_name("journal.db")
+        if not jp.exists():
+            return []
+        try:
+            con = sqlite3.connect(f"file:{jp}?mode=ro", uri=True)
+            con.row_factory = sqlite3.Row
+            try:
+                return [dict(r) for r in con.execute(
+                    "SELECT symbol, isin, ex_date, kind, ratio_from, ratio_to FROM corporate_actions "
+                    "WHERE kind IN ('bonus','split')")]
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return []
+
+    def _actions(self) -> list[dict]:
+        """Share-count actions already in effect today, or [] when adjustment is off (the default)."""
+        if not self.settings().adjust_corporate_actions:
+            return []
+        if self._act_cache is None:
+            self._act_cache = list(self.action_source()) if self.action_source else self._read_actions()
+        return adjust.effective(self._act_cache, date.today().isoformat())
+
+    def _symbol_of(self, isin: str) -> str:
+        r = self.pdb.execute("SELECT symbol FROM prices WHERE isin=? LIMIT 1", (isin,)).fetchone()
+        return r["symbol"] if r else ""
 
     # ---- trades -------------------------------------------------------
     def _duplicate_of(self, t: Trade, source: str):
@@ -133,6 +168,9 @@ class Store:
                 side=r["side"], qty=r["qty"], price=r["price"], exchange=r["exchange"], segment=r["segment"],
                 series=r["series"], trade_id=r["trade_id"], order_id=r["order_id"],
                 exec_time=datetime.fromisoformat(r["exec_time"]) if r["exec_time"] else None, seq=r["id"]))
+        acts = self._actions()
+        if acts:
+            out = [adjust.adjust_trade(t, adjust.for_stock(acts, t.isin, t.symbol)) for t in out]
         return out
 
     def clear_trades(self):
@@ -157,7 +195,15 @@ class Store:
         self.db.commit()
 
     def stops(self) -> dict[str, float]:
-        return {r["trade_id"]: r["stop"] for r in self.db.execute("SELECT * FROM stops")}
+        out = {r["trade_id"]: r["stop"] for r in self.db.execute("SELECT * FROM stops")}
+        acts = self._actions()
+        if acts and out:
+            imap = self.isin_map()
+            for r in self.db.execute("SELECT trade_id, trade_date, isin, symbol FROM trades"):
+                if r["trade_id"] in out:
+                    mine = adjust.for_stock(acts, r["isin"] or imap.get(r["symbol"], ""), r["symbol"])
+                    out[r["trade_id"]] = adjust.adjust_stop(out[r["trade_id"]], r["trade_date"], mine)
+        return out
 
     # ---- manual per-stock inputs ----------------------------------------
     def set_input(self, symbol: str, **values):
@@ -255,6 +301,9 @@ class Store:
         """Highest close since `since`. Prices are not adjusted for splits/bonuses, so if the close
         ever fell below 60% of the day before, only closes after that day count (and a note says so)."""
         rows = self.pdb.execute("SELECT date, close FROM prices WHERE isin=? AND date>=? ORDER BY date", (isin, since)).fetchall()
+        acts = self._actions()
+        if acts and rows:
+            rows = adjust.adjust_rows([dict(r) for r in rows], adjust.for_stock(acts, isin, self._symbol_of(isin)))
         if not rows:
             return None, ""
         start, note = 0, ""
@@ -264,8 +313,10 @@ class Store:
         return max(r["close"] for r in rows[start:]), note
 
     def price_rows(self, isin: str, since: str) -> list[dict]:
-        return [dict(r) for r in self.pdb.execute(
+        rows = [dict(r) for r in self.pdb.execute(
             "SELECT date, open, high, low, close FROM prices WHERE isin=? AND date>=? ORDER BY date", (isin, since))]
+        acts = self._actions()
+        return adjust.adjust_rows(rows, adjust.for_stock(acts, isin, self._symbol_of(isin))) if acts and rows else rows
 
     def highest_close(self, isin: str, since: str) -> float | None:
         return self.peak_since(isin, since)[0]
@@ -290,7 +341,12 @@ class Store:
 
     # ---- thesis stop memory (stops never move down) ----------------------------
     def thesis(self) -> dict[str, float]:
-        return {r["isin"]: r["stop"] for r in self.db.execute("SELECT * FROM thesis_stop")}
+        acts = self._actions()
+        if not acts:
+            return {r["isin"]: r["stop"] for r in self.db.execute("SELECT * FROM thesis_stop")}
+        sym = {v: k for k, v in self.isin_map().items()}
+        return {r["isin"]: adjust.adjust_thesis(r["stop"], r["updated"], adjust.for_stock(acts, r["isin"], sym.get(r["isin"], "")))
+                for r in self.db.execute("SELECT * FROM thesis_stop")}
 
     def set_thesis(self, isin: str, stop: float | None):
         if stop is None:

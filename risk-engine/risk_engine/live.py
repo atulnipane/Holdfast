@@ -380,7 +380,7 @@ def review_text(rows: list[dict], s, today: date, preview: bool = False) -> str:
     return "\n".join(lines)
 
 
-def handle_command(store, text: str, today: date | None = None) -> str:
+def handle_command(store, text: str, today: date | None = None, journal=None) -> str:
     today = today or date.today()
     parts = text.strip().split()
     if not parts:
@@ -395,4 +395,36 @@ def handle_command(store, text: str, today: date | None = None) -> str:
         return cmd_risk(store, today)
     if cmd == "/review":
         return cmd_review(store, today)
+    if cmd == "/why":
+        from .capture import cmd_why
+        return cmd_why(store, journal, args)
+    if cmd == "/reason":
+        from .capture import cmd_reason
+        return cmd_reason(store, journal, args)
+    if cmd == "/noreason":
+        from .capture import cmd_noreason
+        return cmd_noreason(store, journal, args, today)
+    if cmd in ("/mgmt", "/reports") or cmd.startswith("/full"):
+        from . import delivery
+        from .capture import journal_for
+        jr = journal if journal is not None else journal_for(store, create=False)
+        if jr is None:
+            return "No analyses yet."
+        if cmd.startswith("/full"):
+            a, msg = delivery.full_target(jr, cmd, args)
+            return msg if a is None else f"📄 {a['id']} · {esc(a['title'])} (full analysis attached)"
+        return {"/mgmt": delivery.cmd_mgmt, "/reports": delivery.cmd_reports}[cmd](store, jr, args, today)
+    if cmd in ("/calendar", "/filings", "/results"):
+        from . import delivery
+        from .capture import journal_for
+        jr = journal if journal is not None else journal_for(store, create=False)
+        if jr is None:
+            return "No filings stored yet: the filings fetch has not run."
+        return {"/calendar": delivery.cmd_calendar, "/filings": delivery.cmd_filings,
+                "/results": delivery.cmd_results}[cmd](store, jr, args, today)
+    if cmd in ("/day", "/history", "/alertstats"):
+        from . import timeline
+        from .capture import journal_for
+        jr = journal if journal is not None else journal_for(store, create=False)     # imported history counts even if capture is off
+        return {"/day": timeline.cmd_day, "/history": timeline.cmd_history, "/alertstats": timeline.cmd_alertstats}[cmd](store, jr, args, today)
     return f"Unknown command {esc(cmd)}."

@@ -1,0 +1,115 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://risk-engine:8000/digest/filings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": false,
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Get Filings Opening",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        -200
+      ],
+      "id": "0ae83125-ef0d-4114-ad07-abdcc05655cc"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0468e4e4-7592-4c6b-816c-997e4e280a46",
+              "leftValue": "={{ $json.ok === true && !!$json.message }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3bf3e558-22bb-4f9f-acd7-3be7a84344e3",
+      "name": "Has Opening?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Config').first().json.config.chat_id }}",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "6a8fa3d3-cb51-4ad3-b14f-0b5e58b470f6",
+      "name": "Send Filings Opening",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        -220
+      ],
+      "webhookId": "dcf220a5-6a21-5d99-8b9c-bde133aa9c23",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Get Filings Opening": {
+      "main": [
+        [
+          {
+            "node": "Has Opening?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Opening?": {
+      "main": [
+        [
+          {
+            "node": "Send Filings Opening",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

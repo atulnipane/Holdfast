@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import csv
 import sys
 
@@ -164,8 +165,10 @@ def cmd_sync(a):
     if not sess:
         sys.exit("No token for today. Run: python -m risk_engine token <ACCESS_TOKEN>")
     key = os.environ.get("KITE_API_KEY") or sys.exit("Set KITE_API_KEY in the environment first.")
+    from . import capture
+    j = capture.journal_for(st) if st.settings().capture_enabled else None
     out = run_sync(st, KiteClient(key, sess["access_token"]), fetch_prices=not a.no_prices, log=print,
-                   force_review=a.review)
+                   force_review=a.review, journal=j)
     print(out["steps"])
     for p in out["positions"]:
         print(f"{p['symbol']:12} {p['action']:7} {p['advice']}")
@@ -206,6 +209,185 @@ def cmd_prices_info(a):
 def cmd_dbbackup(a):
     Store(a.db).backup_to(a.dest, a.prices)
     print(f"Backed up account data to {a.dest}" + (f" and prices to {a.prices}" if a.prices else ""))
+    if a.journal:
+        _journal(a).backup_to(a.journal)
+        print(f"Backed up the journal to {a.journal} (full analyses are stored inside it; the .md files can be rebuilt)")
+
+
+def cmd_import_telegram(a):
+    """Import a Telegram Desktop export (HTML or JSON) into the message log. Safe to repeat: duplicates are skipped."""
+    from . import capture
+    from .journal import Journal
+    from .telegram_import import import_export
+    st = Store(a.db)
+    j = Journal(":memory:") if a.dry_run else _journal(a)
+    known = capture.known_symbols(st, extra=[x for x in (a.symbols or "").split(",") if x.strip()], journal=j)
+    out = import_export(j, a.file, known)
+    print(("DRY RUN (nothing stored). " if a.dry_run else "") +
+          f"read {out['read']}, added {out['added']}, skipped {out['skipped']} duplicates; bot sender: {out['bot']}")
+    if out.get("skipped_kinds"):
+        print("skipped (not logged live either): " + ", ".join(f"{k} {n}" for k, n in sorted(out["skipped_kinds"].items())))
+    if out.get("skipped_overlap"):
+        print(f"skipped {out['skipped_overlap']} messages dated from {out['first_live']} on: live logging already has them")
+    print(f"period: {out['from']} to {out['to']}")
+    for k, n in sorted(out["kinds"].items(), key=lambda kv: -kv[1]):
+        print(f"  {k:16} {n}")
+    if out["kinds"].get("other"):
+        print(f"  ({out['kinds']['other']} messages not recognised as a known kind: stored as 'other')")
+
+
+def cmd_articles(a):
+    """Download queued news articles now (normally automatic after research archives them)."""
+    from . import articles
+    st, j = Store(a.db), _journal(a)
+    out = articles.run(j, st.settings(), limit=a.limit)
+    print(f"articles-fetch: processed {out['processed']}, outcomes {out['outcomes'] or '{}'}, still queued {out['still_queued']}")
+    for r in j.db.execute("SELECT symbol, url, fetch_status, fetch_note FROM articles WHERE fetch_status IN ('blocked','failed') "
+                          "ORDER BY downloaded_at DESC LIMIT 10"):
+        print(f"  {r['fetch_status']:8} {r['symbol']:12} {r['fetch_note'] or ''}  {r['url'][:80]}")
+
+
+def cmd_journal_backup(a):
+    """A consistent copy of journal.db only (backup.sh retries this step; decision B2)."""
+    _journal(a).backup_to(a.dest)
+    print(f"Backed up the journal to {a.dest}")
+
+
+def cmd_journal_replay(a):
+    """Failed journal writes, saved with their exact error and payload: list, show one, or replay them all."""
+    from pathlib import Path
+    from . import capture
+    folder = Path(a.db).with_name("failed")
+    entries = capture.read_failures(folder)
+    if a.list or a.show:
+        if not entries:
+            print("No failed journal writes saved."); return
+        for e in entries:
+            if a.show and e["id"] != a.show:
+                continue
+            print(f"{e['id']}  {e['at']}  {e['what']:20} attempts {e.get('attempts', 1)}  {e['error_type']}: {e['error'][:100]}")
+            if a.show:
+                print("\nPAYLOAD:\n" + json.dumps(e["payload"], indent=2, ensure_ascii=False, default=str))
+                print("\nTRACEBACK:\n" + e.get("traceback", ""))
+        return
+    if not entries:
+        print("No failed journal writes saved."); return
+    out = capture.replay_failures(Store(a.db), _journal(a), folder)
+    print(f"journal-replay: replayed {out['replayed']}, still failing {out['still_failing']}"
+          + (" (see: journal-replay --list)" if out["still_failing"] else ""))
+
+
+def cmd_brief(a):
+    """Preview the Morning Brief (or the Saturday filings opening) from here. Note: it marks shown items as announced."""
+    import re
+    from datetime import date
+    from . import delivery
+    st, j = Store(a.db), _journal(a)
+    if a.watchlist:
+        j.set_meta("watchlist", sorted({x.strip().upper() for x in a.watchlist.split(",") if x.strip()}))
+    text = delivery.weekly_filings(st, j, date.today()) if a.weekly else delivery.morning_brief(st, j, date.today())
+    print(re.sub(r"<[^>]+>", "", text))
+
+
+def cmd_ai(a):
+    """6C from the Mac: run the queue, show its state, queue analyses, and summarise older filings on request."""
+    from . import ai, analyst
+    st, j = Store(a.db), _journal(a)
+    if a.cmd == "ai-status":
+        s = ai.status(j, st.settings())
+        print(f"AI status {s['day']} (Indian date)")
+        for k, n in sorted(s["jobs"].items()):
+            print(f"  {k:28} {n}")
+        for m, left in s["requests_left_today"].items():
+            u = s["usage_today"].get(m, {})
+            print(f"  {m:24} used {u.get('requests', 0):3}  left {left:3}" + (f"  ({u.get('note')})" if u.get("note") else ""))
+        for r in j.db.execute("SELECT id, kind, symbol, ref, attempts, last_error FROM ai_jobs WHERE status='failed' ORDER BY id DESC LIMIT 10"):
+            print(f"  FAILED #{r['id']} {r['kind']} {r['symbol']} {r['ref']}: {r['last_error']}")
+        return
+    if a.cmd == "ai-run":
+        out = ai.run(st, j, analyst.HANDLERS, limit=a.limit)
+        print(f"ai-run: done {out['done']}, waiting for tomorrow {out['waiting']}, deferred {out.get('deferred', 0)}, "
+              f"failed {out['failed']}, still queued {out['still_queued']}")
+        for e in out["errors"]:
+            print(f"  error #{e['job']} {e['kind']} {e['symbol']}: {e['error']}")
+        return
+    if a.cmd == "analyse":
+        sym = a.symbol.upper()
+        n = 0
+        if a.kind in ("results", "both"):
+            rows = analyst.quarters(j, sym, n=1) if not a.period else [{"period_end": a.period}]
+            for r in rows:
+                n += ai.enqueue(j, "results_analysis", sym, r["period_end"])
+        if a.kind in ("mgmt", "both"):
+            n += analyst.enqueue_mgmt_backfill(j, [sym], quarters_back=1) if not a.period else analyst.enqueue_mgmt(j, sym, a.period)
+        print(f"analyse {sym}: {n} job(s) queued. Run them now with: ai-run")
+        return
+    if a.cmd == "filings-unsummarised":
+        rows = analyst.unsummarised(j, a.symbol, a.since)
+        for r in rows:
+            print(f"{r['id']:40} {r['filed_at'][:10]}  {r['symbol']:12} {(r['summary'] or r['category'] or '')[:80]}")
+        print(f"{len(rows)} material filing(s) without an AI summary. Summarise chosen ones: filings-summarise ID [ID ...]")
+        return
+    if a.cmd == "filings-summarise":
+        n = 0
+        for fid in a.ids:
+            row = j.db.execute("SELECT symbol FROM filings WHERE id=?", (fid,)).fetchone()
+            if row is None:
+                print(f"  unknown filing {fid}")
+                continue
+            n += ai.enqueue(j, "filing_summary", row["symbol"], fid)
+        print(f"{n} summary job(s) queued. Run them now with: ai-run")
+
+
+def cmd_filings_status(a):
+    """The last NSE fetch, its problems, back-fill progress and what is stored (for the runbook's checks)."""
+    from .filings import holdings_symbols
+    st, j = Store(a.db), _journal(a)
+    last = j.get_meta("filings:last_run") or {}
+    print(f"last fetch: {last.get('at', 'never')} mode {last.get('mode', '–')}, {last.get('symbols', 0)} stocks, "
+          f"{last.get('errors', 0)} problem(s){', stopped early' if last.get('stopped_early') else ''}")
+    for e in (last.get("error_list") or [])[:10]:
+        print(f"  {e['symbol']} {e['dataset']}: {e['error'][:100]}")
+    syms = holdings_symbols(st) + [w for w in (j.get_meta("watchlist") or []) if w not in holdings_symbols(st)]
+    states = {s_: j.get_meta(f"backfill:{s_}", {}) for s_ in syms}
+    r1 = sum(1 for v in states.values() if v.get("round1")); r2 = sum(1 for v in states.values() if v.get("round2"))
+    print(f"back-fill: round 1 done for {r1} of {len(syms)} stocks, round 2 for {r2} of {len(syms)}"
+          + ("  (complete)" if syms and r2 == len(syms) else ""))
+    pdf = sum(len(j.get_meta(f"needs_pdf:{s_}", {}) or {}) for s_ in syms)
+    st_ = j.stats()
+    print(f"stored: {st_['filings']} filings, {st_['results']} results, {st_['calendar']} calendar entries, "
+          f"{st_['ownership']} ownership rows, {st_['documents']} documents; quarters waiting for the PDF route: {pdf}")
+    print(f"watchlist remembered: {len(j.get_meta('watchlist') or [])} stocks · filings switch "
+          f"{'on' if st.settings().filings_enabled else 'off'}")
+
+
+def cmd_journal_info(a):
+    j = _journal(a)
+    s = j.stats()
+    print(f"journal.db: {s.get('size_mb', 0)} MB")
+    for k in ("messages", "articles", "snapshots", "decisions", "filings", "results", "calendar", "corporate_actions",
+              "ownership", "documents", "analyses"):
+        print(f"  {k:18} {s[k]}")
+    if s["messages_from"]:
+        print(f"  messages span      {s['messages_from'][:10]} to {s['messages_to'][:10]}")
+    sn = j.db.execute("SELECT COUNT(DISTINCT date) n, MIN(date) a, MAX(date) b FROM snapshots").fetchone()
+    if sn["n"]:
+        prov = j.db.execute("SELECT COUNT(DISTINCT date) n FROM snapshots WHERE final=0").fetchone()["n"]
+        print(f"  snapshot days      {sn['n']} ({sn['a']} to {sn['b']})" + (f", {prov} provisional (no run after the cutoff)" if prov else ""))
+    from pathlib import Path
+    from . import capture
+    nf = len(capture.read_failures(Path(a.db).with_name("failed")))
+    if nf:
+        print(f"  FAILED WRITES      {nf} saved for replay (journal-replay --list)")
+    kinds = j.db.execute("SELECT kind, COUNT(*) n FROM messages GROUP BY kind ORDER BY n DESC").fetchall()
+    if kinds:
+        print("  message kinds      " + ", ".join(f"{r['kind']} {r['n']}" for r in kinds))
+    arts = j.article_status_counts()
+    if arts:
+        print("  article downloads  " + ", ".join(f"{k} {v}" for k, v in sorted(arts.items())))
+    print(f"  filings last run   {j.get_meta('filings:last_run')}")
+    print(f"  reasons prompt     {'sent ' + j.get_meta('why_backfill_sent') if j.get_meta('why_backfill_sent') else 'not sent yet'}")
+    print(f"  capture switch     {'on' if Store(a.db).settings().capture_enabled else 'off'}")
 
 
 def cmd_snapshot(a):
@@ -320,6 +502,65 @@ def cmd_command(a):
     print(re.sub(r"<[^>]+>", "", text))
 
 
+def _journal(a):
+    from pathlib import Path
+    from .journal import Journal
+    return Journal(Path(a.db).with_name("journal.db"))
+
+
+def cmd_filings(a):
+    """Fetch (or back-fill) NSE filings from here. Manual runs ignore the filings switch: it only gates n8n's runs."""
+    from .filings import FilingsService, holdings_symbols
+    st, j = Store(a.db), _journal(a)
+    held = [] if a.no_holdings else holdings_symbols(st)
+    symbols = held + sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()} - set(held))   # holdings first
+    if not symbols:
+        print("No symbols: give --symbols A,B or hold something."); return
+    from pathlib import Path
+    svc = FilingsService(j, isin_map=st.isin_map(), log=lambda m: print("  ..", m),
+                         save_unparsed=Path(a.db).with_name("fixtures"))
+    out = svc.backfill(symbols, round_=a.round) if a.cmd == "filings-backfill" else svc.fetch(symbols, mode=a.mode)
+    if out.get("complete"):
+        print("Back-fill complete: both rounds (8 quarters) done for every stock."); return
+    print(f"\n{a.cmd}: {len(symbols)} symbols")
+    for k in ("new_filings", "new_ownership", "new_results"):
+        for r in out.get(k, []):
+            print(f"  {k[4:]:10} {r.get('symbol')}: {(r.get('subject') or r.get('kind') or '')} "
+                  f"{(r.get('summary') or r.get('person') or r.get('period_end') or '')[:90]}")
+    for k in ("seeded", "done", "skipped"):
+        if out.get(k):
+            print(f"  {k}: {', '.join(out[k])}")
+    print(f"  stored: {out.get('stored') or ''}  journal: {j.stats()['filings']} filings, {j.stats()['results']} results")
+    for e in out.get("errors", []):
+        print(f"  ERROR {e['symbol']} {e['dataset']}: {e['error']}")
+    for n in out.get("needs_pdf", []):
+        print(f"  NEEDS PDF {n['symbol']} {n['period_end']}: XBRL had no figures the parser knows (file saved in fixtures/)")
+    if out.get("stopped_early"):
+        print("  STOPPED EARLY: NSE kept refusing. Try again later.")
+
+
+def cmd_documents(a):
+    """Download and extract transcripts, presentations and results PDFs for filings already stored."""
+    from .documents import DocumentService
+    j = _journal(a)
+    out = DocumentService(j, log=lambda m: print("  ..", m)).collect(
+        a.symbol.upper() if a.symbol else None, tuple(k for k in a.kinds.split(",") if k), a.limit)
+    print(f"documents-collect: fetched {out['fetched']}, not analysable (scanned) {len(out['unreadable'])}, "
+          f"errors {len(out['errors'])}, still waiting {out['remaining']}")
+    for u in out["unreadable"]:
+        print("  scanned:", u)
+    for e in out["errors"]:
+        print("  ERROR:", e["url"], e["error"])
+    d = j.db.execute("SELECT COUNT(*) n, SUM(readable) r, SUM(words) w FROM documents").fetchone()
+    print(f"  stored: {d['n']} documents, {d['r'] or 0} readable, {d['w'] or 0:,} words")
+
+
+SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions")
+NUMBERS = {"dedupe_minutes": int, "reason_max_words": int, "prompt_days": int, "prompt_max": int,
+           "article_timeout": int, "article_pause": float, "article_max_attempts": int, "article_min_words": int,
+           "noreason_sold_days": int, "snapshot_cutoff": str}     # settings --set name=value
+
+
 def cmd_settings(a):
     st = Store(a.db)
     s = st.settings()
@@ -336,6 +577,23 @@ def cmd_settings(a):
         s.exit_closes = a.exit_closes; changed = True
     if a.price_series:
         s.price_series = [x.strip().upper() for x in a.price_series.split(",") if x.strip()]; changed = True
+    for k in SWITCHES:
+        v = getattr(a, k)
+        if v is not None:
+            setattr(s, k, v == "on"); changed = True
+    for item in a.set or []:
+        name, _, value = item.partition("=")
+        name = name.strip().replace("-", "_")
+        if name not in NUMBERS:
+            sys.exit(f"--set: unknown name {name!r}. Changeable: {', '.join(sorted(NUMBERS))}")
+        if name == "snapshot_cutoff":
+            import re as _re
+            if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value.strip()):
+                sys.exit("--set snapshot_cutoff: give a time like 16:15 (Indian time)")
+        try:
+            setattr(s, name, NUMBERS[name](value.strip())); changed = True
+        except ValueError:
+            sys.exit(f"--set {name}: {value!r} is not a {NUMBERS[name].__name__}")
     if changed:
         st.save_settings(s)
     for k, v in vars(s).items():
@@ -368,7 +626,22 @@ def main(argv=None):
     x.add_argument("--ladder", help="e.g. 1:0,2:1,3:2")
     x.add_argument("--price-series", help="NSE series kept in prices.db, e.g. EQ,BE,BZ")
     x.add_argument("--stop-method", choices=["atr", "pct"]); x.add_argument("--exit-closes", type=int)
+    for k in SWITCHES:
+        x.add_argument("--" + k.replace("_", "-"), dest=k, choices=["on", "off"], help="Stage 6 switch")
+    x.add_argument("--set", action="append", metavar="NAME=VALUE", help="change a Stage 6 number, e.g. --set prompt_days=5")
     x.set_defaults(f=cmd_settings)
+    for name, helptext in (("filings-fetch", "Fetch NSE filings for holdings (+ --symbols) into journal.db"),
+                           ("filings-backfill", "Back-fill: round 1 = latest 4 quarters for all stocks, round 2 = the 4 before")):
+        x = sub.add_parser(name, help=helptext)
+        x.add_argument("--symbols", help="comma-separated extra symbols (your watchlist)")
+        x.add_argument("--no-holdings", action="store_true", help="only the symbols given")
+        x.add_argument("--mode", choices=["morning", "evening", "saturday"], default="saturday")
+        x.add_argument("--round", type=int, choices=[1, 2], help="back-fill round (default: the next one due)")
+        x.set_defaults(f=cmd_filings)
+    x = sub.add_parser("documents-collect", help="Download transcripts/presentations/results PDFs for stored filings")
+    x.add_argument("--symbol"); x.add_argument("--limit", type=int, default=10)
+    x.add_argument("--kinds", default="transcript,presentation,results_pdf", help="also: filing (material announcements)")
+    x.set_defaults(f=cmd_documents)
     x = sub.add_parser("token", help="Store today's Kite access token by hand"); x.add_argument("token")
     x.add_argument("--date"); x.set_defaults(f=cmd_token)
     x = sub.add_parser("sync", help="Pull holdings, today's trades, GTTs and prices from Kite/NSE")
@@ -379,7 +652,33 @@ def main(argv=None):
     x.add_argument("--since", help="YYYY-MM-DD"); x.add_argument("--refill", action="store_true"); x.set_defaults(f=cmd_backfill)
     sub.add_parser("prices-info", help="How much NSE price history is stored").set_defaults(f=cmd_prices_info)
     x = sub.add_parser("dbbackup", help="Consistent copy of risk.db (and optionally prices.db), safe while running")
-    x.add_argument("dest"); x.add_argument("--prices", help="also copy prices.db to this path"); x.set_defaults(f=cmd_dbbackup)
+    x.add_argument("dest"); x.add_argument("--prices", help="also copy prices.db to this path")
+    x.add_argument("--journal", help="also copy journal.db to this path"); x.set_defaults(f=cmd_dbbackup)
+    x = sub.add_parser("import-telegram", help="Import a Telegram Desktop chat export (HTML or JSON) into the message log")
+    x.add_argument("file"); x.add_argument("--symbols", help="extra comma-separated symbols (your watchlist) to recognise")
+    x.add_argument("--dry-run", action="store_true", help="count and classify without storing"); x.set_defaults(f=cmd_import_telegram)
+    sub.add_parser("journal-info", help="What journal.db holds").set_defaults(f=cmd_journal_info)
+    sub.add_parser("filings-status", help="Last NSE fetch, back-fill progress, what is stored").set_defaults(f=cmd_filings_status)
+    x = sub.add_parser("brief", help="Preview the Morning Brief (marks what it shows as announced)")
+    x.add_argument("--watchlist", help="comma-separated watchlist symbols"); x.add_argument("--weekly", action="store_true",
+                   help="the Saturday filings opening instead"); x.set_defaults(f=cmd_brief)
+    sub.add_parser("ai-status", help="AI queue, today's usage per model, failed jobs").set_defaults(f=cmd_ai)
+    x = sub.add_parser("ai-run", help="Work through the AI queue now"); x.add_argument("--limit", type=int, default=100)
+    x.set_defaults(f=cmd_ai)
+    x = sub.add_parser("analyse", help="Queue a results analysis and/or management view for a stock")
+    x.add_argument("symbol"); x.add_argument("--kind", choices=["results", "mgmt", "both"], default="both")
+    x.add_argument("--period", help="quarter end, e.g. 2026-09-30 (default: the latest)"); x.set_defaults(f=cmd_ai)
+    x = sub.add_parser("filings-unsummarised", help="Material filings without an AI summary (older ones, on request)")
+    x.add_argument("--symbol"); x.add_argument("--since", help="e.g. 2025-04-01"); x.set_defaults(f=cmd_ai)
+    x = sub.add_parser("filings-summarise", help="Queue AI summaries for the filing IDs given")
+    x.add_argument("ids", nargs="+"); x.set_defaults(f=cmd_ai)
+    x = sub.add_parser("journal-backup", help="Consistent copy of journal.db (used by backup.sh)"); x.add_argument("dest")
+    x.set_defaults(f=cmd_journal_backup)
+    x = sub.add_parser("journal-replay", help="Retry journal writes that failed (saved with their error and payload)")
+    x.add_argument("--list", action="store_true", help="list them, do not retry"); x.add_argument("--show", metavar="ID", help="show one in full")
+    x.set_defaults(f=cmd_journal_replay)
+    x = sub.add_parser("articles-fetch", help="Download queued news articles now (normally automatic)")
+    x.add_argument("--limit", type=int, default=100); x.set_defaults(f=cmd_articles)
     x = sub.add_parser("snapshot", help="Save sanitized Kite responses as test fixtures"); x.add_argument("--out", default="/data/fixtures")
     x.set_defaults(f=cmd_snapshot)
     sub.add_parser("clear-inputs", help="Remove all manual prices/peaks/previous stops (use live data instead)").set_defaults(f=cmd_clear_inputs)

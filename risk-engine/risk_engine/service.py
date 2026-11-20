@@ -6,12 +6,15 @@ import threading
 from datetime import date, timedelta
 from typing import Optional
 
+from pathlib import Path
+
 from fastapi import Query
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from .bhavcopy import fetch_days, fetch_range
+from .journal import Journal
 from .kite import KiteClient, KiteError
 from .store import Store
 from .sync import evaluate_all, run_sync
@@ -20,12 +23,21 @@ DB_PATH = os.environ.get("DB_PATH", "/data/risk.db")
 ENGINE_KEY = os.environ.get("ENGINE_KEY", "")
 KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
-app = FastAPI(title="Risk engine", version="0.6.0")
+JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
+
+app = FastAPI(title="Risk engine", version="0.7.0-wip")
 _backfill = {"running": False, "log": []}
+_filings = {"running": False, "last": None}
+_filings_lock = threading.Lock()
 
 
 def store() -> Store:
     return Store(DB_PATH)
+
+
+def journal() -> Journal:
+    """journal.db (and the reports folder) live next to risk.db in the data volume."""
+    return Journal(JOURNAL_PATH or str(Path(DB_PATH).with_name("journal.db")))
 
 
 def auth(x_engine_key: Optional[str] = Header(default=None)):
@@ -57,11 +69,36 @@ def sync(prices: bool = True):
     sess = st.session(date.today().isoformat())
     if not sess:
         return {"ok": False, "reason": "not_logged_in", "message": "⚠️ Stop check skipped: no Kite login today."}
+    j, capture_note = _capture_journal(st)
+    fj = None
+    if st.settings().filings_enabled:                                     # 6B: the filings section of the stop check
+        try:
+            fj = j or journal()
+        except Exception as e:
+            from . import capture
+            capture_note = capture_note or capture.problem("journal could not be opened", e)
     try:
-        return run_sync(st, KiteClient(KITE_API_KEY, sess["access_token"]), fetch_prices=prices)
+        out = run_sync(st, KiteClient(KITE_API_KEY, sess["access_token"]), fetch_prices=prices, journal=j,
+                       filings_journal=fj)
+        if capture_note:                                                  # the journal could not be opened: say so, carry on
+            out["issues"].append(capture_note)
+            out["message"] += f"\n\n⚠️ {capture_note}"
+        return out
     except KiteError as e:
         return {"ok": False, "reason": "kite_error", "detail": str(e),
                 "message": f"⚠️ Stop check failed: Kite said {e}. Try logging in again."}
+
+
+def _capture_journal(st: Store):
+    """(journal, note). Capture is off until you switch it on; if the journal cannot be opened the stop check
+    still runs, without capture, and the note says so."""
+    if not st.settings().capture_enabled:
+        return None, None
+    try:
+        return journal(), None
+    except Exception as e:
+        from . import capture
+        return None, capture.problem("journal could not be opened", e)
 
 
 class CommandIn(BaseModel):
@@ -72,7 +109,41 @@ class CommandIn(BaseModel):
 def command(body: CommandIn):
     """/size, /stop, /risk, /review from Telegram (n8n forwards the message text). Returns Telegram HTML."""
     from .live import handle_command
-    return {"ok": True, "message": handle_command(store(), body.text)}
+    st = store()
+    j = journal() if st.settings().capture_enabled else None
+    reply = handle_command(st, body.text, journal=j)
+    document = _full_document(body.text)
+    if j is not None and not reply.startswith("Unknown command"):
+        from . import capture
+        try:
+            capture.log_message(j, reply, workflow="risk_engine", known=capture.known_symbols(st, journal=j),
+                                dedupe_minutes=st.settings().dedupe_minutes)
+        except Exception as e:                                           # the reply still goes out, with a note
+            capture.save_failure(capture.failure_folder(DB_PATH), "command reply",
+                                 {"kind": "message", "text": reply, "workflow": "risk_engine",
+                                  "sent_at": __import__("risk_engine.journal", fromlist=["ist_now"]).ist_now().isoformat(timespec="seconds")}, e)
+            reply += f"\n\n⚠️ {capture.problem('reply not logged', e)}"
+    out = {"ok": True, "message": reply}
+    if document:
+        out["document"] = document                                    # n8n sends it with Telegram's send-document
+    return out
+
+
+def _full_document(text: str) -> dict | None:
+    """For /full_A12, /full A12, /full STOCK kind: the full analysis as a .md file (filename + base64 content)."""
+    import base64
+    parts = text.strip().split()
+    if not parts or not parts[0].lower().split("@")[0].startswith("/full"):
+        return None
+    from .delivery import full_target
+    p = Path(JOURNAL_PATH or str(Path(DB_PATH).with_name("journal.db")))
+    if not p.exists():
+        return None
+    a, _ = full_target(journal(), parts[0].lower().split("@")[0], parts[1:])
+    if a is None:
+        return None
+    name = f"{a['id']}-{a['symbol']}-{a['kind']}-{a['period'] or 'na'}.md"
+    return {"filename": name, "mime": "text/markdown", "base64": base64.b64encode((a["body_md"] or "").encode()).decode()}
 
 
 @app.get("/report", dependencies=[Depends(auth)])
@@ -149,3 +220,385 @@ def replay_api(mode: str = "weekly", symbol: Optional[str] = None, variant: Opti
                                     for k, o in r.variants.items()}} for r in results],
         "excluded": [e.__dict__ for e in excluded],
     }
+
+
+# ---------- Stage 6B: filings ----------
+
+class FetchIn(BaseModel):
+    mode: str = "evening"            # morning | evening | saturday
+    watchlist: list[str] = []        # symbols from the Stock Names sheet (holdings are added automatically)
+    holdings: bool = True
+    wait: bool = False               # True: run now and return the summary (CLI, tests); False: run in the background
+
+
+def _run_filings(kind: str, symbols: list[str], mode: str, isin_map: dict):
+    """One filings job at a time. The summary is kept for /filings/status (no secrets are involved)."""
+    from .filings import FilingsService
+    if not _filings_lock.acquire(blocking=False):
+        return {"ok": False, "reason": "already_running"}
+    _filings["running"] = True
+    try:
+        svc = FilingsService(journal(), isin_map=isin_map)
+        out = svc.fetch(symbols, mode=mode) if kind == "fetch" else svc.backfill(symbols, round_=mode)
+        out["kind"] = kind
+        _filings["last"] = out
+        _after_filings(kind, out, symbols)
+        return out
+    except Exception as e:                                  # reported, never fatal
+        _filings["last"] = {"kind": kind, "error": f"{type(e).__name__}: {e}"}
+        return _filings["last"]
+    finally:
+        _filings["running"] = False
+        _filings_lock.release()
+
+
+def _filings_symbols(st: Store, watchlist: list[str], holdings: bool) -> list[str]:
+    """Holdings first (sorted), then watchlist stocks not held (sorted): the back-fill order (decision R10)."""
+    from .filings import holdings_symbols
+    held = holdings_symbols(st) if holdings else []
+    watch = sorted({x.strip().upper() for x in watchlist if x and x.strip()} - set(held))
+    return held + watch
+
+
+def _remember_watchlist(watchlist: list[str]):
+    """n8n sends the Stock Names `watch` rows with each fetch; the 4:15 PM message and the brief use the last list."""
+    if watchlist:
+        journal().set_meta("watchlist", sorted({x.strip().upper() for x in watchlist if x and x.strip()}))
+
+
+def _filings_job(kind: str, body_symbols: list[str], mode: str, holdings: bool, wait: bool):
+    st = store()
+    if not st.settings().filings_enabled:
+        return {"ok": False, "reason": "disabled",
+                "message": "Filings are switched off. Turn on with: settings --filings-enabled on"}
+    symbols = _filings_symbols(st, body_symbols, holdings)
+    if not symbols:
+        return {"ok": False, "reason": "no_symbols"}
+    if _filings["running"]:
+        return {"ok": False, "reason": "already_running"}
+    if wait:
+        return {"ok": True, **_run_filings(kind, symbols, mode, st.isin_map())}
+    threading.Thread(target=_run_filings, args=(kind, symbols, mode, st.isin_map()), daemon=True).start()
+    return {"ok": True, "started": True, "kind": kind, "mode": mode, "symbols": len(symbols)}
+
+
+@app.post("/filings/fetch", dependencies=[Depends(auth)])
+def filings_fetch(body: FetchIn):
+    """Fetch NSE filings for holdings and watchlist (morning 8:30, evening 4:05 PM, Saturday 8:30)."""
+    from .filings import MODES
+    if body.mode not in MODES or body.mode == "backfill":
+        raise HTTPException(status_code=400, detail="mode must be morning, evening or saturday")
+    if store().settings().filings_enabled:
+        _remember_watchlist(body.watchlist)
+    return _filings_job("fetch", body.watchlist, body.mode, body.holdings, body.wait)
+
+
+@app.post("/filings/backfill", dependencies=[Depends(auth)])
+def filings_backfill(body: FetchIn, round: Optional[int] = None):
+    """Back-fill (decision 6B-4): round 1 = 13 months of filings and the latest 4 quarters for every stock, holdings
+    first; round 2 = the 4 quarters before, only once round 1 is done for all. No round given: the next one due."""
+    if round not in (None, 1, 2):
+        raise HTTPException(status_code=400, detail="round must be 1 or 2 (or left out)")
+    return _filings_job("backfill", body.watchlist, round, body.holdings, body.wait)
+
+
+@app.get("/filings/status", dependencies=[Depends(auth)])
+def filings_status():
+    j = journal()
+    return {"running": _filings["running"], "last": _filings["last"], "last_run": j.get_meta("filings:last_run"),
+            "stored": {k: v for k, v in j.stats().items() if k in ("filings", "results", "calendar", "corporate_actions", "ownership")}}
+
+
+# ---------- Stage 6B/6C: documents and the Gemini key check ----------
+
+@app.post("/documents/collect", dependencies=[Depends(auth)])
+def documents_collect(symbol: Optional[str] = None, limit: int = 10, kinds: str = "transcript,presentation,results_pdf"):
+    """Download and extract the next `limit` transcripts, presentations and results PDFs not stored yet."""
+    from .documents import DocumentService
+    if not store().settings().filings_enabled:
+        return {"ok": False, "reason": "disabled", "message": "Filings are switched off. Turn on with: settings --filings-enabled on"}
+    wanted = tuple(k.strip() for k in kinds.split(",") if k.strip())
+    return {"ok": True, **DocumentService(journal()).collect(symbol.upper() if symbol else None, wanted, max(1, min(limit, 50)))}
+
+
+@app.get("/gemini/status", dependencies=[Depends(auth)])
+def gemini_status():
+    """Whether the engine has a Gemini key. Never returns the key itself."""
+    from .gemini import MODELS, GeminiClient
+    return {"configured": GeminiClient().configured, "models": list(MODELS)}
+
+
+@app.post("/gemini/ping", dependencies=[Depends(auth)])
+def gemini_ping():
+    """One tiny request to confirm the key and the model chain work (uses a few tokens of the free tier)."""
+    from .gemini import GeminiClient, GeminiError
+    c = GeminiClient()
+    try:
+        r = c.chat("Reply with exactly one word.", "Say: pong", max_tokens=16)
+        return {"ok": True, "model": r.model, "skipped": c.dead}
+    except GeminiError as e:
+        return {"ok": False, "code": e.code, "error": str(e), "skipped": c.dead}
+
+
+# ---------- Stage 6A: capture ----------
+
+class MessageIn(BaseModel):
+    text: str                        # the text as sent to Telegram (HTML is fine: links are kept)
+    workflow: str = ""
+    kind: Optional[str] = None
+    symbols: Optional[list[str]] = None
+    sent_at: Optional[str] = None
+    telegram_id: Optional[str] = None
+    from_user: bool = False          # True for something you typed (decision 6A-2)
+
+
+class ArticlesIn(BaseModel):
+    articles: list[dict]
+
+
+class DecisionIn(BaseModel):
+    symbol: str
+    text: str
+    side: str = "buy"                # buy | sell
+
+
+def _capture_off():
+    return {"ok": False, "reason": "disabled", "message": "Capture is switched off. Turn on with: settings --capture-enabled on"}
+
+
+@app.post("/journal/message", dependencies=[Depends(auth)])
+def journal_message(body: MessageIn):
+    """n8n logs each message it sends (after sending; a logging failure must not stop the workflow)."""
+    from . import capture
+    st = store()
+    if not st.settings().capture_enabled:
+        return _capture_off()
+    try:
+        j = journal()
+        mid = capture.log_message(j, body.text, body.workflow, body.kind, body.symbols, capture.known_symbols(st, journal=j),
+                                  body.sent_at, body.telegram_id, from_user=body.from_user,
+                                  dedupe_minutes=st.settings().dedupe_minutes)
+    except Exception as e:
+        payload = {"kind": "message", "text": body.text, "workflow": body.workflow, "msg_kind": body.kind,
+                   "symbols": body.symbols, "telegram_id": body.telegram_id, "from_user": body.from_user,
+                   "sent_at": body.sent_at or __import__("risk_engine.journal", fromlist=["ist_now"]).ist_now().isoformat(timespec="seconds")}
+        return _saved_for_replay("journal message", payload, e)
+    return {"ok": True, "id": mid, "stored": mid is not None}
+
+
+def _saved_for_replay(what: str, payload: dict, e: Exception) -> dict:
+    """The write failed inside the engine: keep the full payload and exact error for `journal-replay` (decision B2).
+    n8n gets ok=false with saved_for_replay=true, so it does not need to keep its own copy."""
+    from . import capture
+    fid = capture.save_failure(capture.failure_folder(DB_PATH), what, payload, e)
+    return {"ok": False, "saved_for_replay": fid is not None, "failure_id": fid, "error": f"{type(e).__name__}: {e}"}
+
+
+@app.post("/journal/articles", dependencies=[Depends(auth)])
+def journal_articles(body: ArticlesIn):
+    """Stock Research archives the articles it used (text trimmed to 500 words here)."""
+    from . import capture
+    st = store()
+    if not st.settings().capture_enabled:
+        return _capture_off()
+    try:
+        out = capture.add_articles(journal(), body.articles)
+    except Exception as e:
+        return _saved_for_replay("journal articles", {"kind": "articles", "articles": body.articles}, e)
+    out["download_started"] = _start_article_downloads(st)
+    return {"ok": True, **out}
+
+
+_articles = {"running": False, "last": None}
+_articles_lock = threading.Lock()
+
+
+def _start_article_downloads(st: Store) -> bool:
+    """Download queued articles in the background (one job at a time). Returns False if a job is already running."""
+    from . import articles
+    if not _articles_lock.acquire(blocking=False):
+        return False
+    settings = st.settings()
+
+    def work():
+        _articles["running"] = True
+        try:
+            _articles["last"] = articles.run(journal(), settings, limit=500)
+        except Exception as e:                                   # reported, never fatal
+            _articles["last"] = {"error": f"{type(e).__name__}: {e}"}
+            from . import capture
+            capture.problem("article downloads", e)
+        finally:
+            _articles["running"] = False
+            _articles_lock.release()
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+@app.post("/journal/decision", dependencies=[Depends(auth)])
+def journal_decision(body: DecisionIn):
+    """The same as /why: attach your reason to the latest buy (or sell) of a stock."""
+    from . import capture
+    st = store()
+    if not st.settings().capture_enabled:
+        return _capture_off()
+    if body.side not in ("buy", "sell"):
+        raise HTTPException(status_code=400, detail="side must be buy or sell")
+    try:
+        return capture.add_reason(st, journal(), body.symbol, body.text, body.side)
+    except Exception as e:
+        return _saved_for_replay("journal decision", {"kind": "decision", "symbol": body.symbol, "text": body.text,
+                                                       "side": body.side}, e)
+
+
+@app.get("/journal/info", dependencies=[Depends(auth)])
+def journal_info():
+    j = journal()
+    snaps = j.db.execute("SELECT COUNT(DISTINCT date) n, MIN(date) a, MAX(date) b FROM snapshots").fetchone()
+    return {"stats": j.stats(), "snapshot_days": {"count": snaps["n"], "from": snaps["a"], "to": snaps["b"]},
+            "article_downloads": {**j.article_status_counts(), "job_running": _articles["running"], "last_job": _articles["last"]},
+            "filings_last_run": j.get_meta("filings:last_run"), "why_backfill_sent": j.get_meta("why_backfill_sent"),
+            "capture_enabled": store().settings().capture_enabled}
+
+
+# ---------- Stage 7 (v0.7): /day, /history, /alertstats ----------
+
+def _readonly_journal(st: Store):
+    """The journal if it exists (imported history counts even with capture off); never creates one."""
+    return journal() if Path(JOURNAL_PATH or str(Path(DB_PATH).with_name("journal.db"))).exists() else None
+
+
+@app.get("/day", dependencies=[Depends(auth)])
+def day_api(day: str = Query(..., alias="date")):
+    from . import timeline
+    st = store()
+    d = timeline.parse_date(day, date.today())
+    if d is None or d > date.today():
+        raise HTTPException(status_code=400, detail="date must be a past date such as 2024-06-14")
+    data = timeline.day_data(st, _readonly_journal(st), d)
+    return {"ok": True, "data": data, "message": timeline.render_day(data, st.price_stats().get("from"))}
+
+
+@app.get("/history", dependencies=[Depends(auth)])
+def history_api(symbol: str, days: int = 90):
+    from . import timeline
+    st = store()
+    data = timeline.history_data(st, _readonly_journal(st), symbol, max(1, min(days, 1000)), date.today())
+    return {"ok": True, "data": data, "message": timeline.render_history(data)}
+
+
+@app.get("/alerts/effectiveness", dependencies=[Depends(auth)])
+def alerts_effectiveness(days: int = 90):
+    from . import timeline
+    st = store()
+    j = _readonly_journal(st)
+    if j is None:
+        return {"ok": True, "data": None, "message": timeline.cmd_alertstats(st, None, [], date.today())}
+    data = timeline.alert_stats_data(st, j, max(5, min(days, 1000)), date.today())
+    return {"ok": True, "data": data, "message": timeline.render_alert_stats(data)}
+
+
+# ---------- Stage 6B delivery ----------
+
+class BriefIn(BaseModel):
+    watchlist: list[str] = []        # the Stock Names `watch` rows (optional: the last list sent is remembered)
+
+
+@app.post("/brief", dependencies=[Depends(auth)])
+def brief(body: BriefIn):
+    """The 8:50 AM Morning Brief text (n8n sends it to Telegram). Announces filings not announced before."""
+    from .delivery import morning_brief
+    st = store()
+    if not st.settings().filings_enabled:
+        return {"ok": False, "reason": "disabled", "message": "Filings are switched off. Turn on with: settings --filings-enabled on"}
+    _remember_watchlist(body.watchlist)
+    text = morning_brief(st, journal(), date.today())
+    _log_own(st, text, "morning_brief")
+    return {"ok": True, "message": text}
+
+
+def _log_own(st: Store, text: str, workflow: str):
+    """The engine logs the messages it writes (capture on); a logging failure is saved for replay, never fatal."""
+    if not st.settings().capture_enabled:
+        return
+    from . import capture
+    try:
+        j = journal()
+        capture.log_message(j, text, workflow=workflow, known=capture.known_symbols(st, journal=j),
+                            dedupe_minutes=st.settings().dedupe_minutes)
+    except Exception as e:
+        capture.save_failure(capture.failure_folder(DB_PATH), f"{workflow} message",
+                             {"kind": "message", "text": text, "workflow": workflow}, e)
+
+
+@app.get("/digest/filings", dependencies=[Depends(auth)])
+def digest_filings(days: int = 7):
+    """The opening of the Saturday digest: this week's results, announcements, ownership changes, next week's calendar."""
+    from .delivery import weekly_filings
+    st = store()
+    if not st.settings().filings_enabled:
+        return {"ok": False, "reason": "disabled", "message": ""}
+    text = weekly_filings(st, journal(), date.today(), max(1, min(days, 31)))
+    _log_own(st, text, "weekly_digest")
+    return {"ok": True, "message": text}
+
+
+# ---------- Stage 6C: the AI queue ----------
+
+_ai = {"running": False, "last": None}
+_ai_lock = threading.Lock()
+
+
+def _after_filings(kind: str, out: dict, symbols: list[str]):
+    """Queue AI work from a fetch (new results, quarters needing the PDF, material filings, calls) or, after back-fill
+    round 1, the 4-quarter management back-fill; then start the queue. Only with analysis switched on."""
+    st = store()
+    if not st.settings().analysis_enabled:
+        return
+    from . import analyst
+    try:
+        j = journal()
+        if kind == "fetch":
+            analyst.enqueue_from_fetch(j, out)
+        elif out.get("round") == 1 and out.get("done"):
+            analyst.enqueue_from_fetch(j, {"needs_pdf": out.get("needs_pdf", [])}, backfill=True)
+            analyst.enqueue_mgmt_backfill(j, out["done"])
+        _start_ai(st)
+    except Exception as e:
+        from . import capture
+        capture.problem("queueing AI work", e)
+
+
+def _start_ai(st: Store) -> bool:
+    from . import ai, analyst
+    if not _ai_lock.acquire(blocking=False):
+        return False
+
+    def work():
+        _ai["running"] = True
+        try:
+            _ai["last"] = ai.run(store(), journal(), analyst.HANDLERS)
+        except Exception as e:
+            _ai["last"] = {"error": f"{type(e).__name__}: {e}"}
+            from . import capture
+            capture.problem("AI queue", e)
+        finally:
+            _ai["running"] = False
+            _ai_lock.release()
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+@app.post("/ai/run", dependencies=[Depends(auth)])
+def ai_run():
+    """Work through the AI queue now (n8n calls this on a schedule, so work stopped by the daily limit resumes)."""
+    st = store()
+    if not st.settings().analysis_enabled:
+        return {"ok": False, "reason": "disabled", "message": "Analysis is switched off. Turn on with: settings --analysis-enabled on"}
+    return {"ok": True, "started": _start_ai(st)}
+
+
+@app.get("/ai/status", dependencies=[Depends(auth)])
+def ai_status():
+    from . import ai
+    return {"running": _ai["running"], "last": _ai["last"], **ai.status(journal(), store().settings())}

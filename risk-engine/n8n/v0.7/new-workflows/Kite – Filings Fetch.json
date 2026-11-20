@@ -1,0 +1,336 @@
+{
+  "name": "Kite – Filings Fetch",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "0 16 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 6"
+            }
+          ]
+        }
+      },
+      "id": "35427769-e610-472f-a437-56c66e1b1963",
+      "name": "Fetch Times",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "09a08f17-7d14-479d-a39f-ac7847c97fa6",
+      "name": "Get Stock List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Picks the fetch from the time (Indian time) and sends the watchlist: Stock Names rows marked 'watch' (decision R3)\nconst now = $now.setZone('Asia/Kolkata');\nconst mode = now.weekday === 6 ? 'saturday' : (now.hour < 12 ? 'morning' : 'evening');\nconst watchlist = [...new Set($input.all().map(i => i.json)\n  .filter(r => String(r.status ?? '').trim().toLowerCase() === 'watch')\n  .map(r => String(r.symbol ?? '').trim().toUpperCase()).filter(Boolean))];\nreturn [{ json: { mode, watchlist, holdings: true, wait: false } }];\n"
+      },
+      "id": "7e6caa03-d806-4c9a-a93d-12793ba25cf3",
+      "name": "Build Fetch Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/filings/fetch",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Fetch Filings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "ad6cc205-24b2-49a2-bbf8-4a4895c022a0"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 20 * * *"
+            }
+          ]
+        }
+      },
+      "id": "8822ca2c-b8e1-4d1a-971d-3ee2ca98908a",
+      "name": "Nightly Back-fill",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "2cc57609-4bad-40b0-918f-8e9cd70de17b",
+      "name": "Get Stock List (Back-fill)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        240,
+        220
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nightly: the engine runs the next back-fill round that is due (round 1, then round 2, then nothing) (decision 6B-4)\nconst watchlist = [...new Set($input.all().map(i => i.json)\n  .filter(r => String(r.status ?? '').trim().toLowerCase() === 'watch')\n  .map(r => String(r.symbol ?? '').trim().toUpperCase()).filter(Boolean))];\nreturn [{ json: { watchlist, holdings: true, wait: false } }];\n"
+      },
+      "id": "149503de-edb9-4cf3-87a3-cc7bf54e530a",
+      "name": "Build Back-fill Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/filings/backfill",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Back-fill Filings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        220
+      ],
+      "id": "99da9d44-96a1-4c1c-b7f5-e765d0de56be"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "5 7-22 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e87fa731-8ca4-444e-9aa4-470ff31253fd",
+      "name": "AI Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/ai/run",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Run AI Queue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        440
+      ],
+      "id": "6cbf091b-fc3b-47a3-8bea-aaba26f47fd5"
+    }
+  ],
+  "connections": {
+    "Fetch Times": {
+      "main": [
+        [
+          {
+            "node": "Get Stock List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List": {
+      "main": [
+        [
+          {
+            "node": "Build Fetch Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Fetch Request": {
+      "main": [
+        [
+          {
+            "node": "Fetch Filings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nightly Back-fill": {
+      "main": [
+        [
+          {
+            "node": "Get Stock List (Back-fill)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List (Back-fill)": {
+      "main": [
+        [
+          {
+            "node": "Build Back-fill Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Back-fill Request": {
+      "main": [
+        [
+          {
+            "node": "Back-fill Filings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Run AI Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
