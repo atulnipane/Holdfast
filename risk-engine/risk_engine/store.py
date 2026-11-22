@@ -270,6 +270,8 @@ class Store:
         Returns (rows kept, rows dropped)."""
         keep = {x.upper() for x in self.settings().price_series}
         kept = [{"series": None, "volume": None, **r} for r in rows if (r.get("series") or "").upper() in keep]
+        if not kept:                                                    # P3: a file without usable rows is not a stored day
+            return 0, len(rows)
         with self.pdb:
             if replace:
                 self.pdb.execute("DELETE FROM prices WHERE date=?", (d,))

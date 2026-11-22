@@ -1,6 +1,6 @@
 """Stage 6B delivery: what filings, results and ownership changes look like in Telegram.
 
-Decisions (docs/decisions-stage-6-7.md): holdings plus watchlist, watchlist marked 👀 (6B-3, 8b); every ownership
+Decisions (docs/current/decision-register.md): holdings plus watchlist, watchlist marked 👀 (6B-3, 8b); every ownership
 change shown, any promoter stake change flagged ⚠️ (6B-8); NSE problems shown (6B-12); command defaults /calendar 7
 days, /filings 30 days, /results 4 quarters, overridable per query, with the period in the footer (R1, 6B-11).
 

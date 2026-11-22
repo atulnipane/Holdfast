@@ -27,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.8.0")
+app = FastAPI(title="Risk engine", version="0.8.1", docs_url=None, redoc_url=None, openapi_url=None)   # P12: no open pages
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()
@@ -267,8 +267,11 @@ def replay_api(mode: str = "weekly", symbol: Optional[str] = None, variant: Opti
         raise HTTPException(status_code=400, detail="mode must be daily or weekly")
     variants = list(SETS[mode])
     if variant:
-        variants = [v for v in SETS[mode] if v.key == BASELINE[mode]] + \
-                   [parse_spec(sp, mode, f"custom{i + 1}", f"Custom {i + 1}") for i, sp in enumerate(variant)]
+        try:
+            variants = [v for v in SETS[mode] if v.key == BASELINE[mode]] + \
+                       [parse_spec(sp, mode, f"custom{i + 1}", f"Custom {i + 1}") for i, sp in enumerate(variant)]
+        except (ValueError, IndexError) as e:                                # P11: a bad spec is the caller's mistake
+            raise HTTPException(status_code=400, detail=f"Bad variant: {e}") from None
     st = store()
     results, excluded = replay(st.trades(), st.price_rows, st.settings(), st.stops(), mode=mode, variants=variants, only=symbol)
     return {
@@ -701,6 +704,22 @@ def _synth_off(st: Store) -> dict | None:
     return None
 
 
+def _unknown_symbols(st: Store, j, body: SynthIn) -> dict | None:
+    """P7: /synth STOCK for a stock the engine has never seen (no trades, no NSE price, no filings or articles,
+    not in the watchlist) is refused instead of asking Gemini with no evidence."""
+    if not body.symbols:
+        return None
+    from . import capture
+    known = capture.known_symbols(st, extra=[str(x) for x in (j.get_meta("watchlist") or [])], journal=j)
+    bad = [s.strip().upper() for s in body.symbols if s and s.strip()
+           and s.strip().upper() not in known and s.strip().upper().split("-")[0] not in known
+           and not st.last_close(s.strip().upper())]
+    if not bad:
+        return None
+    return {"ok": False, "reason": "unknown_symbol", "chat_id": body.chat_id,
+            "message": f"I don't know {', '.join(bad)}: no trades, NSE prices, filings or articles. Check the symbol"}
+
+
 @app.post("/synthesis/prepare", dependencies=[Depends(auth)])
 def synthesis_prepare(body: SynthIn):
     """Which weeks and stocks, and which stocks need a fresh news search (fewer than 2 archived articles in a week)."""
@@ -711,6 +730,7 @@ def synthesis_prepare(body: SynthIn):
         return off
     _remember_sectors(body.sectors)
     syms, ends = _synth_plan(st, body)
+    # P7's unknown-symbol check is in /synthesis/run only: n8n sends any refusal from here to its "switched off" message
     return {"ok": True, "ends": ends, "symbols": syms, "search": news_gaps(journal(), syms, ends), "chat_id": body.chat_id,
             "fresh": body.fresh}
 
@@ -727,6 +747,9 @@ def synthesis_run(body: SynthIn):
         return off
     syms, ends = _synth_plan(st, body)
     j = journal()
+    unknown = _unknown_symbols(st, j, body)
+    if unknown:
+        return unknown
     queue_weeks(j, syms, ends, fresh=body.fresh)
     deadline = _t.monotonic() + max(0, body.wait_seconds)
     while True:

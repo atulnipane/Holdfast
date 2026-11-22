@@ -9,3 +9,8 @@ pluggy==1.7.0
 pygments==2.21.0
 httpx==0.28.1
 httpcore==1.0.9
+# v0.8.1 (22 Nov 2026): property tests and coverage; releases at least 14 days old
+# (uv pip compile --exclude-newer 2026-11-08; no further dependencies).
+hypothesis==6.170.14
+sortedcontainers==2.4.0
+coverage==7.17.1

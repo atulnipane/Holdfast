@@ -236,6 +236,7 @@ def test_card_command_on_the_mac(tmp_path, capsys):
     db = str(tmp_path / "r.db")
     s = Store(db)
     setup_month(s)
+    st = s.settings(); st.card_enabled = True; s.save_settings(st)       # v0.8.1 (P16): eng card follows the switch
     cli.main(["--db", db, "card", "2026-11"])
     o = capsys.readouterr().out
     assert o.startswith("# Report card · November 2026") and "## Results in R" in o

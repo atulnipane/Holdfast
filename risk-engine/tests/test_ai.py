@@ -177,7 +177,7 @@ def test_results_analysis_is_stored_in_full_and_checks_promises(env):
     ai.enqueue(j, "results_analysis", "ASIANPAINT", "2026-09-30")
     run(st, j, FakeGemini())
     a = j.analysis("A1")
-    assert a["kind"] == "results" and a["period"] == "2026-09-30" and a["prompt_version"] == "ra-1" and a["model"] == "gemini-3.8-flash"
+    assert a["kind"] == "results" and a["period"] == "2026-09-30" and a["prompt_version"] == "ra-2" and a["model"] == "gemini-3.8-flash"
     assert "AI interpretation, not a recommendation" in a["body_md"] and "| 2025-09-30 |" in a["body_md"]
     p = j.db.execute("SELECT status, checked_by FROM promises").fetchone()
     assert (p["status"], p["checked_by"]) == ("met", "A1")

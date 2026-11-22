@@ -9,7 +9,7 @@ import pytest
 from risk_engine import bhavcopy
 from risk_engine.importer import parse_rows
 from risk_engine.store import Store
-from risk_engine.sync import floor_tick, gtt_rows, recommend, run_sync
+from risk_engine.sync import floor_tick, gtt_rows, run_sync
 
 A = pytest.approx
 HDR = ["Symbol", "ISIN", "Trade Date", "Exchange", "Segment", "Series", "Trade Type", "Auction", "Quantity", "Price",
@@ -112,11 +112,9 @@ def test_gtt_classification():
     assert [(r["gtt_id"], r["stop_trigger"]) for r in rows] == [("5", None), ("6", 450.0)]   # 500 is a target; buy GTT ignored
 
 
-def test_recommend_ok_and_tick_rounding():
-    class V: qty, final = 10, 351.98
+def test_tick_rounding():                     # v0.8.1 (U1): the dead recommend() is gone; the rounding stays tested
     assert floor_tick(351.98) == A(351.95)
-    action, text = recommend(V, [{"stop_trigger": 351.95, "sell_qty": 10}])
-    assert action == "ok"
+    assert floor_tick(351.95) == A(351.95)
 
 
 def test_bhavcopy_parse_keeps_equity_series_only():

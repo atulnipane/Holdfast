@@ -132,16 +132,26 @@ def thesis_check(store, journal: Journal, caller, symbol: str, start: str, end: 
         return {"skipped": "no recorded reason"}
     ctx = context(store, journal, symbol, start, end)
     user = (f"Stock: {symbol}\nPeriod: {start} to {end} (trigger: {trigger})\n\nThe investor's reasons, oldest first "
-            f"(the last is the current thesis):\n{json.dumps(rs, ensure_ascii=False)}\n\nEvidence:\n{_prompt_context(ctx)}")
-    data, model = caller.chat_json("flash", TC_SYSTEM, user, validate=_check_tc)
+            f"(the last is the current thesis):\n{ai.data_block(json.dumps(rs, ensure_ascii=False))}\n\n"
+            f"Evidence:\n{ai.data_block(_prompt_context(ctx))}")
+    ctx_log = getattr(caller, "context", None)                          # P15: log the thesis prompt's own version,
+    saved = dict(ctx_log) if isinstance(ctx_log, dict) else None        # also when it runs inside a synthesis job
+    if saved is not None:
+        from .analyst import PROMPT_VERSION                             # here: analyst imports this module
+        ctx_log["prompt_version"] = PROMPT_VERSION["thesis_check"]
+    try:
+        data, model = caller.chat_json("flash", TC_SYSTEM, user, validate=_check_tc)
+    finally:
+        if saved is not None:
+            ctx_log.clear(); ctx_log.update(saved)
     icon = VERDICTS[data["verdict"]]
     md = [f"# {data['title']}", "", f"**{symbol} · thesis check · {start} to {end} ({trigger})**", "", DISCLAIMER, "",
           f"## Verdict: {icon} {data['verdict'].replace('_', ' ')}", data["summary"], "", "## Your reasons (oldest first)"]
     md += [f"- {r['created_at'][:10]} {r.get('order_ref') or ''} ({r['kind']}): {r['text']}" for r in rs]
     md += ["", "## Evidence"] + [f"- [{e.get('source', '?')}, {e.get('effect', '?')}] {e.get('point', '')}" for e in data["evidence"]]
-    md += ["", "## What to watch", data["watch"], "", f"_Model {model} · prompt tc-1_"]
+    md += ["", "## What to watch", data["watch"], "", f"_Model {model} · prompt {TC_VERSION}_"]
     aid = journal.add_analysis("thesis", symbol, data["title"], "\n".join(md), data,
-                               f"{icon} Thesis {data['verdict'].replace('_', ' ')}: {data['summary']}", model, "tc-1",
+                               f"{icon} Thesis {data['verdict'].replace('_', ' ')}: {data['summary']}", model, TC_VERSION,
                                inputs=[f"reasons:{len(rs)}", f"period:{start}..{end}"], period=end)
     return {"analysis": aid, "verdict": data["verdict"], "model": model}
 
@@ -182,6 +192,10 @@ def _check_sy(d):
         raise ValueError("lines must be a non-empty list of strings")
 
 
+TC_SYSTEM, SY_SYSTEM = TC_SYSTEM + ai.DATA_RULE, SY_SYSTEM + ai.DATA_RULE   # v0.8.1: the data rule
+TC_VERSION, SY_VERSION = "tc-2", "sy-2"                                # = analyst.PROMPT_VERSION (a test keeps them equal)
+
+
 def synthesis_job(store, journal: Journal, caller, job, payload) -> dict:
     if not store.settings().synthesis_enabled:
         return {"skipped": "weekly synthesis is switched off"}
@@ -191,7 +205,8 @@ def synthesis_job(store, journal: Journal, caller, job, payload) -> dict:
     thesis = None
     if ctx["held"] and store.settings().thesis_enabled and reasons(journal, sym):
         thesis = thesis_check(store, journal, caller, sym, start, end, "weekly")
-    user = f"Stock: {sym} ({'held' if ctx['held'] else 'watchlist'})\nWeek: {start} to {end}\n\nEvidence:\n{_prompt_context(ctx)}"
+    user = (f"Stock: {sym} ({'held' if ctx['held'] else 'watchlist'})\nWeek: {start} to {end}\n\n"
+            f"Evidence:\n{ai.data_block(_prompt_context(ctx))}")
     if thesis and thesis.get("verdict"):
         user += f"\n\nThesis check this week: {thesis['verdict']}"
     data, model = caller.chat_json("flash", SY_SYSTEM, user, validate=_check_sy)
@@ -204,9 +219,9 @@ def synthesis_job(store, journal: Journal, caller, job, payload) -> dict:
         md += ["", f"## Thesis check: {thesis['verdict'].replace('_', ' ')} (/full_{thesis['analysis']})"]
     md += ["", f"## Sources: {len(ctx['articles'])} article(s), {len(ctx['filings'])} filing(s), {len(ctx['results'])} result(s)",
            *[f"- {a['published'] or ''} {a['site'] or ''}: {a['title'] or ''}" for a in ctx["articles"]],
-           "", f"_Model {model} · prompt sy-1_"]
+           "", f"_Model {model} · prompt {SY_VERSION}_"]
     aid = journal.add_analysis("synthesis", sym, data["title"], "\n".join(md),
-                               {**data, "thesis": thesis, "held": ctx["held"]}, "\n".join(data["lines"][:5]), model, "sy-1",
+                               {**data, "thesis": thesis, "held": ctx["held"]}, "\n".join(data["lines"][:5]), model, SY_VERSION,
                                inputs=[f"week:{start}..{end}", f"articles:{len(ctx['articles'])}", f"filings:{len(ctx['filings'])}"],
                                period=end, supersedes=_current(journal, sym, end))
     if thesis and thesis.get("analysis") and thesis["verdict"] != "contradicts":     # shown in the synthesis itself

@@ -1,6 +1,6 @@
 # n8n changes for v0.8
 
-Do these after the engine is rebuilt to v0.8.0 (runbook `docs/v0.8-release.md`, Step 6). Files are in this folder (`risk-engine/n8n/v0.8/`) unless stated.
+Do these after the engine is rebuilt to v0.8.0 (runbook `docs/versions/v0.8/release.md`, Step 6). Files are in this folder (`n8n/v0.8/`) unless stated.
 
 | # | Workflow | Change | File |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Save, then switch it **Active**.
 
 ## e) Telegram Commands
 
-1. **Route Command** → JavaScript → replace everything with `risk-engine/n8n/route_command.js`. New: `/card` and `/thesis` go to the engine; `/synth STOCK [weeks]` gets its own route; `/help` lists them.
+1. **Route Command** → JavaScript → replace everything with `n8n/route_command.js`. New: `/card` and `/thesis` go to the engine; `/synth STOCK [weeks]` gets its own route; `/help` lists them.
 2. Paste `paste/telegram-commands-v08.json`: nodes **Is Synth?**, **Synth Ack**, **Synth Input**, **Run Weekly Synthesis** (already joined).
 3. Delete the line **Needs Sheet? (false) → Send Reply**.
 4. Draw **Needs Sheet? (false) → Is Synth?** and **Is Synth? (false) → Send Reply**.

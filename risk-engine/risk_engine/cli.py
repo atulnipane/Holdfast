@@ -41,9 +41,13 @@ def _views(st: Store):
 
 def cmd_import(a):
     st = Store(a.db)
-    if a.replace:
+    try:
+        trades, warnings = load_many(a.files)                           # all files are read before anything is stored
+    except (ValueError, OSError) as e:                                  # P10: a clear message, nothing stored
+        print(f"error: {e}. Nothing was imported.", file=sys.stderr)
+        sys.exit(1)
+    if a.replace:                                                       # only after every file was read
         st.clear_trades()
-    trades, warnings = load_many(a.files)
     added = st.add_trades(trades)
     for w in warnings:
         print("warning:", w, file=sys.stderr)
@@ -328,10 +332,15 @@ def cmd_card(a):
     """v0.8: the report card for a month, printed in full (the same card /card stores and sends)."""
     from datetime import date
     from .card import card_data, parse_month, render_markdown
-    month, err = parse_month(a.month, date.today())
+    st, today = Store(a.db), date.today()
+    if not st.settings().card_enabled:                                  # P16: the same switch as /card
+        sys.exit("The report card is switched off. Turn on: settings --card-enabled on")
+    month, err = parse_month(a.month, today)
     if err:
         sys.exit("Give a month like 2026-11, nov, or this.")
-    print(render_markdown(card_data(Store(a.db), _journal(a), month, date.today())))
+    if month > f"{today.year}-{today.month:02d}":
+        sys.exit("That month has not started yet.")
+    print(render_markdown(card_data(st, _journal(a), month, today)))
 
 
 def cmd_sector(a):

@@ -8,7 +8,8 @@ from risk_engine import bhavcopy
 from risk_engine.importer import parse_rows
 from risk_engine.models import Settings
 from risk_engine.store import Store
-from risk_engine.sync import evaluate_all, gtt_spec
+from risk_engine.live import disaster_spec
+from risk_engine.sync import evaluate_all
 
 from .test_sync import ASIANPAINT_ROWS, HDR
 
@@ -78,10 +79,10 @@ def test_normal_dip_is_not_a_split():
     assert st.peak_since("INE021A01018", "2026-03-10") == (400, "")
 
 
-def test_gtt_spec_limit_buffer_and_tick():
-    class V: final, qty = 356.61, 119
-    assert gtt_spec(V, Settings()) == {"trigger": A(356.60), "limit": A(349.45), "qty": 119}
-    assert gtt_spec(V, Settings(limit_buffer=0.05))["limit"] == A(338.75)
+def test_disaster_gtt_limit_buffer_and_tick():   # v0.8.1 (U1): was the dead gtt_spec (GTT at the stop)
+    class V: final, qty, r1 = 366.61, 119, 10.0
+    assert disaster_spec(V, Settings()) == {"trigger": A(356.60), "limit": A(349.45), "qty": 119, "thesis": 366.61}
+    assert disaster_spec(V, Settings(limit_buffer=0.05))["limit"] == A(338.75)
 
 
 def test_backfill_saves_each_day_as_it_arrives(monkeypatch):

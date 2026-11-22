@@ -1,5 +1,5 @@
 """Stage 6C: what the AI is asked to do, and how the answers are stored (spec 6.2–6.5, decisions in
-docs/decisions-stage-6-7.md). Every analysis is produced in full (Markdown + JSON, stored once with its model, prompt
+docs/current/decision-register.md). Every analysis is produced in full (Markdown + JSON, stored once with its model, prompt
 version and inputs) and labelled "AI interpretation, not a recommendation". Each handler takes
 (store, journal, caller, job, payload) and returns a small result dict for the job record.
 """
@@ -12,8 +12,8 @@ from . import ai
 from .documents import DocumentService, split_pages
 from .journal import Journal, ist_now
 
-PROMPT_VERSION = {"filing_summary": "fs-1", "results_analysis": "ra-1", "results_from_pdf": "rp-1", "mgmt_view": "mv-1",
-                  "mgmt_part": "mvp-1", "thesis_check": "tc-1", "synthesis": "sy-1"}
+PROMPT_VERSION = {"filing_summary": "fs-2", "results_analysis": "ra-2", "results_from_pdf": "rp-2", "mgmt_view": "mv-2",
+                  "mgmt_part": "mvp-2", "thesis_check": "tc-2", "synthesis": "sy-2"}   # v0.8.1: outside text marked as data
 DISCLAIMER = "_AI interpretation, not a recommendation._"
 STATUSES = {"met", "on_track", "missed", "dropped"}
 SECTIONS = ["past_explained", "guidance", "capex", "balance_sheet", "demand", "risks", "analyst_pushback"]
@@ -72,9 +72,9 @@ def filing_summary(store, journal: Journal, caller, job, payload) -> dict:
             raise ValueError("summary must be a non-empty string")
         if len(s.split()) > 60:
             raise ValueError("summary must be one short sentence (at most 30 words)")
-    user = (f"Company: {f['symbol']}\nFiled: {f['filed_at']}\nCategory: {f.get('category') or ''}\n"
-            f"Subject: {f.get('summary') or ''}\nNSE's summary: {f.get('nse_summary') or '(none)'}\n\n"
-            f"Document text (may be empty if the PDF has no text):\n{text}")
+    user = (f"Company: {f['symbol']}\nFiled: {f['filed_at']}\nCategory: {f.get('category') or ''}\n\n"
+            "The filing (subject, NSE's summary, then the document text, which may be empty if the PDF has no text):\n"
+            + ai.data_block(f"Subject: {f.get('summary') or ''}\nNSE's summary: {f.get('nse_summary') or '(none)'}\n\n{text}"))
     data, model = caller.chat_json("lite", FS_SYSTEM, user, validate=check, max_tokens=300)
     journal.db.execute("UPDATE filings SET ai_summary=? WHERE id=?", (data["summary"].strip(), f["id"]))
     journal.db.commit()
@@ -145,8 +145,8 @@ def results_analysis(store, journal: Journal, caller, job, payload) -> dict:
         _need(["title", "summary_lines", "headline", "revenue", "margins", "profit", "trend", "watch"])(d)
         if not isinstance(d["summary_lines"], list) or not d["summary_lines"]:
             raise ValueError("summary_lines must be a non-empty list")
-    user = (f"Company: {sym}\nQuarter to analyse: {period}\nFigures, newest first (rupees):\n{json.dumps(figures)}\n\n"
-            f"Open promises from management (check them against these figures):\n{json.dumps(promises)}")
+    user = (f"Company: {sym}\nQuarter to analyse: {period}\nFigures, newest first (rupees):\n{ai.data_block(json.dumps(figures))}\n\n"
+            f"Open promises from management (check them against these figures):\n{ai.data_block(json.dumps(promises))}")
     data, model = caller.chat_json("flash", RA_SYSTEM, user, validate=check)
     src = " (figures read from the PDF)" if rows[0].get("source") == "pdf" else ""
     md = [f"# {data['title']}", "", f"**{sym} · quarter to {period}{src}**", "", DISCLAIMER, "", "## Headline", data["headline"],
@@ -212,7 +212,8 @@ def results_from_pdf(store, journal: Journal, caller, job, payload) -> dict:
         _need(["basis", "revenue"])(d)
         if not isinstance(d["revenue"], (int, float)) or d["revenue"] <= 0:
             raise ValueError("revenue must be a positive number in rupees")
-    data, model = caller.chat_json("flash", RP_SYSTEM, f"Company: {sym}\nQuarter ended: {period}\n\n{doc['text'][:60000]}", validate=check)
+    data, model = caller.chat_json("flash", RP_SYSTEM, f"Company: {sym}\nQuarter ended: {period}\n\n{ai.data_block(doc['text'][:60000])}",
+                                   validate=check)
     row = _fit(RESULT_COLS, {**{k: data.get(k) for k in RESULT_COLS}, "symbol": sym, "period_end": period,
                              "basis": data.get("basis") if data.get("basis") in ("consolidated", "standalone") else "consolidated",
                              "filed_at": f["filed_at"], "xbrl_url": payload.get("xbrl_url", ""), "source": "pdf"})
@@ -240,6 +241,10 @@ MV_SYSTEM = ("You read an Indian listed company's earnings-call transcript and i
 MVP_SYSTEM = ("You read one part of an earnings-call transcript or presentation. " + MV_RULES + " Reply with JSON only: "
               "{\"sections\": {same section names as lists of {\"point\", \"quote\", \"page\"} (past_explained also has "
               "\"nature\")}, \"promises\": [{\"metric\", \"target\", \"horizon\", \"quote\", \"page\"}], \"tone_notes\": str}")
+
+
+FS_SYSTEM, RA_SYSTEM, RP_SYSTEM, MV_SYSTEM, MVP_SYSTEM = (x + ai.DATA_RULE for x in (     # v0.8.1: the data rule
+    FS_SYSTEM, RA_SYSTEM, RP_SYSTEM, MV_SYSTEM, MVP_SYSTEM))
 
 
 def call_documents(journal: Journal, symbol: str, quarter: str) -> list[dict]:
@@ -290,15 +295,16 @@ def mgmt_view(store, journal: Journal, caller, job, payload) -> dict:
     parts.append(cur)
     head = f"Company: {sym}\nQuarter: to {quarter}\n\n"
     if len(parts) == 1:
-        data, model = caller.chat_json("flash", MV_SYSTEM, head + "\n\n".join(parts[0]), validate=_check_mv)
+        data, model = caller.chat_json("flash", MV_SYSTEM, head + ai.data_block("\n\n".join(parts[0])), validate=_check_mv)
     else:                                                         # long documents: each part, then one combined view
         partials = []
         for i, p in enumerate(parts, 1):
-            d, model = caller.chat_json("flash", MVP_SYSTEM, head + f"Part {i} of {len(parts)}\n\n" + "\n\n".join(p),
+            d, model = caller.chat_json("flash", MVP_SYSTEM, head + f"Part {i} of {len(parts)}\n\n" + ai.data_block("\n\n".join(p)),
                                         validate=_need(["sections", "promises"]))
             partials.append(d)
         data, model = caller.chat_json("flash", MV_SYSTEM, head + "Combine these partial readings into one management "
-                                       "view. Keep the quotes and pages exactly.\n\n" + json.dumps(partials), validate=_check_mv)
+                                       "view. Keep the quotes and pages exactly.\n\n" + ai.data_block(json.dumps(partials)),
+                                       validate=_check_mv)
     md = [f"# {data['title']}", "", f"**{sym} · quarter to {quarter}** · tone: {data.get('tone', '–')}", "", DISCLAIMER, ""]
     for key in SECTIONS:
         items = (data["sections"] or {}).get(key) or []

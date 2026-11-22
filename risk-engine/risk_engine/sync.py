@@ -87,40 +87,6 @@ def evaluate_all(store: Store, today: date | None = None, review: bool = False):
     return evaluate_positions(store, today, review)
 
 
-def gtt_spec(v, s) -> dict:
-    """A GTT at the thesis stop itself (pre-2.X behaviour; the live advice now uses live.disaster_spec)."""
-    trigger = floor_tick(v.final)
-    limit = floor_tick(trigger * (1 - s.limit_buffer))
-    return {"trigger": trigger, "limit": limit, "qty": v.qty}
-
-
-def recommend(v, gtts: list[dict], s=None) -> tuple[str, str]:
-    """What to do with the GTTs for this position. Read-only advice; nothing is changed."""
-    from .models import Settings
-    s = s or Settings()
-    stop_gtts = [g for g in gtts if g["stop_trigger"] is not None]
-    if v.qty <= 0:
-        return ("delete", f"Position closed: delete {len(gtts)} leftover GTT(s)") if gtts else ("none", "")
-    spec = gtt_spec(v, s)
-    target = spec["trigger"]
-    set_line = f"set one GTT: sell {spec['qty']:g}, trigger ₹{spec['trigger']:,.2f}, limit ₹{spec['limit']:,.2f}"
-    if not stop_gtts:
-        return "create", f"No stop GTT: {set_line}"
-    cur = max(g["stop_trigger"] for g in stop_gtts)
-    covered = sum(g["sell_qty"] for g in stop_gtts)
-    notes = []
-    if len(stop_gtts) > 1:
-        notes.append(f"consolidate {len(stop_gtts)} GTTs into one")
-    if abs(covered - v.qty) > 1e-9:
-        notes.append(f"quantity {covered:g} → {v.qty:g}")
-    if target > cur + TICK / 2:
-        notes.append(f"raise trigger ₹{cur:,.2f} → ₹{target:,.2f}")
-    if not notes:
-        return "ok", f"GTT ₹{cur:,.2f} for {covered:g} is correct"
-    cap = lambda x: x[:1].upper() + x[1:]
-    return "change", f"{cap('; '.join(notes))}. {cap(set_line)}"
-
-
 def reconcile(store: Store, evaluated, holdings_isins: dict[str, dict], traded_today: set[str]) -> list[str]:
     issues = []
     seen = set()
@@ -176,10 +142,23 @@ def run_sync(store: Store, client: KiteClient, today: date | None = None, fetch_
         last = max(have) if have else None
         start = (date.fromisoformat(last) + timedelta(days=1)) if last else today - timedelta(days=14)
         start = max(start, today - timedelta(days=14))
-        got = []
-        fetch_range(start, today - timedelta(days=1), have, log=log,
-                    on_day=lambda d, rows: (store.add_price_day(d.isoformat(), rows), got.append(d)))
+        got, failed = [], []
+
+        def price_log(line):                                             # P3: download failures reach the message
+            if ": failed (" in str(line):
+                failed.append(str(line).split(":")[0])
+            log(line)
+
+        def save_day(d, rows):
+            if store.add_price_day(d.isoformat(), rows)[0]:
+                got.append(d)
+            else:
+                failed.append(f"{d} (no usable rows)")
+        fetch_range(start, today - timedelta(days=1), have, log=price_log, on_day=save_day)
         summary["steps"]["price_days"] = len(got)
+        if failed:
+            summary["issues"].append(f"NSE prices not downloaded for {len(failed)} day(s): {', '.join(failed[:5])}"
+                                     + (" …" if len(failed) > 5 else "") + ". They are tried again at the next stop check")
         if store.settings().sector_enabled:                              # v0.8: NSE index closes, same days
             try:
                 from . import sector
@@ -257,7 +236,10 @@ def telegram_message(summary: dict, today: date, s=None) -> str:
     esc = lambda x: html.escape(str(x), quote=False)
     lines = [f"🛡 <b>Stop check</b> · {today.strftime('%-d %b %Y')}"]
     if summary.get("sell_today"):
-        lines += ["", "🔴 <b>Sell today</b> (two weekly closes below the thesis stop)"]
+        n = s.exit_closes if s is not None else 2                      # P13: follows the exit_closes setting
+        closes = {1: "one weekly close", 2: "two weekly closes", 3: "three weekly closes", 4: "four weekly closes"}.get(
+            n, f"{n} weekly closes")
+        lines += ["", f"🔴 <b>Sell today</b> ({closes} below the thesis stop)"]
         lines += [f"• <b>{esc(x['symbol'])}</b>: sell {x['qty']:g} · closed {inr(x['close'])} ≤ stop {inr(x['stop'])} ({x['week']})"
                   for x in summary["sell_today"]]
     todo = [p for p in summary["positions"] if p["action"] in ("change", "create", "delete")]

@@ -233,9 +233,18 @@ def cmd_size(store, args: list[str], today: date) -> str:
         amount, maxrisk = _amount(args[1]), _amount(args[3])
     except ValueError:
         return "Couldn't read the amount or max risk.\n" + usage
+    if not (math.isfinite(amount) and math.isfinite(maxrisk)):          # P1: nan, inf
+        return "Couldn't read the amount or max risk.\n" + usage
+    if maxrisk <= 0:                                                    # P9
+        return "Max risk must be more than zero.\n" + usage
     at = next((a for a in args[4:] if a.startswith("@")), None)
     if at:
-        price, pnote = float(at[1:].replace(",", "")), "your price"
+        try:
+            price, pnote = float(at[1:].replace(",", "")), "your price"
+        except ValueError:                                              # P1: @abc
+            return f"Couldn't read the price {esc(at)}.\n" + usage
+        if not math.isfinite(price):
+            return f"Couldn't read the price {esc(at)}.\n" + usage
     else:
         price, pnote = _price_for(store, sym)
     if not price:
@@ -250,12 +259,22 @@ def cmd_size(store, args: list[str], today: date) -> str:
             return f"Not enough NSE history for {esc(sym)} to measure ATR. Give a price or %."
         stop, snote = price - s.atr_k * a, f"weekly ATR×{s.atr_k:g}"
     elif tok.endswith("%"):
-        pct = float(tok[:-1])
-        if not 0 < pct < 100:
+        try:
+            pct = float(tok[:-1])
+        except ValueError:                                              # P1: x%
+            return f"Couldn't read the stop {esc(args[2])}.\n" + usage
+        if not 0 < pct < 100:                                           # also refuses nan%
             return "The stop percentage must be between 0% and 100%."
         stop, snote = price * (1 - pct / 100), f"{pct:g}% below"
     else:
-        stop, snote = float(tok.replace(",", "")), "your chart stop"
+        try:
+            stop, snote = float(tok.replace(",", "")), "your chart stop"
+        except ValueError:                                              # P1: abc
+            return f"Couldn't read the stop {esc(args[2])}.\n" + usage
+        if not math.isfinite(stop):                                     # P1: nan, inf
+            return f"Couldn't read the stop {esc(args[2])}.\n" + usage
+        if stop <= 0:                                                   # P9
+            return "The stop must be above zero.\n" + usage
     stop = floor_tick(stop)
     if stop >= price:
         return f"The stop {inr(stop)} must be below the buy price {inr(price)}."

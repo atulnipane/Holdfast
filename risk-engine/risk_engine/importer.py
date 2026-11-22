@@ -58,6 +58,8 @@ def to_datetime(v) -> datetime | None:
 
 
 def _rows_from_file(path: Path) -> list[list]:
+    if path.suffix.lower() == ".xls":                                   # P10: the old Excel format cannot be read
+        raise ValueError("this is an old .xls file; open it in Excel and save it as .xlsx or .csv")
     if path.suffix.lower() in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
         ws = load_workbook(path, read_only=True, data_only=True).worksheets[0]
@@ -88,7 +90,7 @@ def parse_rows(rows: list[list]) -> tuple[list[Trade], list[str]]:
         side = str(rec.get("trade_type") or "").strip().lower()
         qty, price, d = to_number(rec.get("quantity")), to_number(rec.get("price")), to_date(rec.get("trade_date"))
         segment = str(rec.get("segment") or "").strip()
-        if side not in ("buy", "sell") or not qty or qty <= 0 or price is None or d is None:
+        if side not in ("buy", "sell") or not qty or qty <= 0 or price is None or price <= 0 or d is None:   # P10: price 0
             warnings.append(f"Row {n}: skipped (unreadable side, quantity, price or date): {raw}")
             continue
         if segment and segment.upper() != "EQ":
@@ -120,7 +122,12 @@ def load_many(paths: Iterable[str | Path]) -> tuple[list[Trade], list[str]]:
     warnings: list[str] = []
     seen = set()
     for p in paths:
-        trades, w = load_tradebook(p)
+        try:
+            trades, w = load_tradebook(p)
+        except UnicodeDecodeError:                                      # P10: name the file, never a raw traceback
+            raise ValueError(f"{Path(p).name}: not a readable CSV or XLSX file") from None
+        except ValueError as e:
+            raise ValueError(f"{Path(p).name}: {e}") from None
         warnings += [f"{Path(p).name}: {x}" for x in w]
         for t in trades:
             k = (t.trade_id, t.order_id, t.key, t.side, t.qty, t.price, t.exec_time or t.trade_date)
