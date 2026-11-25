@@ -55,6 +55,7 @@ class Settings:
     ai_max_temp_failures: int = 10      # a job back in the queue this often after temporary trouble only is cancelled (v0.7.2)
     ai_request_seconds: int = 200       # no Gemini request may take longer than this in total, connecting included (v0.8.1.1)
     story_check_enabled: bool = False   # off until the triggers are decided (Q18)
+    ai_checks_enabled: bool = False     # v0.9: code checks of each finished analysis (AE1–AE3, decision V9-3)
     ai_mgmt_wait_days: int = 7          # a presentation without its transcript waits up to this many days before analysis
 
     @property

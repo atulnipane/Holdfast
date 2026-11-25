@@ -126,7 +126,17 @@ def unannounced_analyses(journal: Journal, syms: list[str]) -> list[dict]:
         f"AND kind IN ('results','mgmt','story','thesis','synthesis') AND symbol IN ({','.join('?' * len(syms))}) ORDER BY seq", syms)]
 
 
-def analysis_line(a: dict, watch: set[str]) -> str:
+def analysis_line(a: dict, watch: set[str], journal: Journal | None = None) -> str:
+    line = _analysis_line(a, watch)
+    if journal is not None:                                           # v0.9: a failed code check adds one line (V9-4)
+        from .evals import warning
+        w = warning(journal, a["id"])
+        if w:
+            line += f"\n  {esc(w)}"
+    return line
+
+
+def _analysis_line(a: dict, watch: set[str]) -> str:
     first = (a.get("summary_text") or a.get("title") or "").split("\n")[0]
     if a["kind"] == "thesis":                                         # v0.8: ⚠️ when it contradicts your reasons (V8-7)
         icon = "⚠️" if "contradicts" in first.lower() else "🧠"
@@ -188,7 +198,7 @@ def news_lines(journal: Journal, news: dict) -> list[str]:
     with_numbers = {r["symbol"] for r in news["results"]}                 # their results announcement adds nothing
     lines += [filing_line(f, w) for f in news["filings"] if not (f["cls"] == "results" and f["symbol"] in with_numbers)]
     lines += [ownership_line(o, w) for o in news["ownership"] if o["kind"] != "shareholding" or o.get("flag")]
-    lines += [analysis_line(a, w) for a in news.get("analyses", [])]
+    lines += [analysis_line(a, w, journal) for a in news.get("analyses", [])]
     return lines
 
 

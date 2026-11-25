@@ -387,6 +387,11 @@ def _run(store, journal, handlers, limit, transport, sleep) -> dict:
             if handler is None:
                 raise ValueError(f"no handler for {job['kind']}")
             result = handler(store, journal, caller, job, json.loads(job["payload"] or "{}"))
+            if settings.ai_checks_enabled and isinstance(result, dict):    # v0.9: code checks (V9-3); never fail the job
+                from . import evals
+                checks = evals.after_job(store, journal, job, result)
+                if checks:
+                    result["checks"] = checks
             journal.db.execute("UPDATE ai_jobs SET status='done', result=?, updated_at=?, attempts=attempts+1 WHERE id=?",
                                (json.dumps(result or {}, default=str), stamp, job["id"]))
             out["done"] += 1

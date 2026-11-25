@@ -207,7 +207,9 @@ def _full_document(text: str) -> dict | None:
     if a is None:
         return None
     name = f"{a['id']}-{a['symbol']}-{a['kind']}-{a['period'] or 'na'}.md"
-    return {"filename": name, "mime": "text/markdown", "base64": base64.b64encode((a["body_md"] or "").encode()).decode()}
+    from .evals import report_md                                      # v0.9: the code checks, when they ran (V9-4)
+    body = (a["body_md"] or "") + report_md(journal(), a["id"])
+    return {"filename": name, "mime": "text/markdown", "base64": base64.b64encode(body.encode()).decode()}
 
 
 @app.get("/report", dependencies=[Depends(auth)])

@@ -316,6 +316,11 @@ def block(store, journal: Journal, a: dict, held: bool, start: str, end: str) ->
         lines.append("▫️ Thesis: no reason recorded (/noreason)")
     if data.get("watch"):
         lines.append(f"👁 {esc(data['watch'])}")
+    from .evals import warning                                        # v0.9: a failed code check adds one line (V9-4)
+    for target in (a["id"], th.get("analysis")):
+        w = warning(journal, target) if target else None
+        if w:
+            lines.append(esc(w))
     lines.append(f"/full_{a['id']}")
     return "\n".join(lines)
 

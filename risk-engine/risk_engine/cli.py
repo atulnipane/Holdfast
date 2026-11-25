@@ -695,8 +695,44 @@ def cmd_documents(a):
     print(f"  stored: {d['n']} documents, {d['r'] or 0} readable, {d['w'] or 0:,} words")
 
 
+def cmd_ai_eval(a):
+    """v0.9 (AE1–AE3): run the code checks, then show pass / fail / n.a. per eval, model and prompt version."""
+    import json as _json
+    from . import evals
+    st, j = Store(a.db), _journal(a)
+    out = evals.run_all(st, j, everything=a.all, aid=a.analysis)
+    print(f"ai-eval ({evals.CHECKER}): checked {out['analyses']} analysis(es) and {out['filings']} filing summary(ies) now; "
+          f"{out['failed_evals']} failed check(s) among them")
+    if a.analysis:
+        rows = evals.results_for(j, a.analysis.upper())
+        if not rows:
+            print(f"  No checks for {a.analysis.upper()} (no such analysis, or a kind without checks).")
+        for r in rows:
+            print(f"\n{r['eval_id']}  {r['verdict'].upper()}  {r['summary']}")
+            d = _json.loads(r["detail"] or "{}")
+            for it in d.pop("items", []):
+                print("   ", _json.dumps(it, ensure_ascii=False, default=str))
+            if d:
+                print("   ", _json.dumps(d, ensure_ascii=False, default=str))
+        return
+    rows = evals.summary(j)
+    print(f"\n{'Eval':10} {'Model':24} {'Prompt':8} {'Pass':>5} {'Fail':>5} {'N.a.':>5}")
+    for r in rows:
+        print(f"{r['eval_id']:10} {(r['model'] or '?'):24} {(r['prompt_version'] or '?'):8} {r['p']:5} {r['f']:5} {r['n']:5}")
+    if not rows:
+        print("  (nothing checked yet)")
+    fails = [dict(r) for r in j.db.execute("SELECT target, symbol, eval_id, summary FROM ai_checks WHERE checker=? AND verdict='fail' "
+                                           "ORDER BY eval_id, target", (evals.CHECKER,))]
+    if fails:
+        print(f"\nFailed checks ({len(fails)}; details: ai-eval --analysis A12):")
+        for r in fails[:a.failures]:
+            print(f"  {r['eval_id']:10} {r['target']:22} {r['symbol'] or '':12} {r['summary']}")
+        if len(fails) > a.failures:
+            print(f"  … and {len(fails) - a.failures} more (--failures {len(fails)})")
+
+
 SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions", "card_enabled",
-            "sector_enabled", "thesis_enabled", "synthesis_enabled")
+            "sector_enabled", "thesis_enabled", "synthesis_enabled", "ai_checks_enabled")
 def model_list(value: str) -> list[str]:
     """'gemini-3.8-flash, gemini-3.6-flash' -> a model chain, in order (v0.8.1.1, FX5). Empty is refused."""
     out = [m.strip() for m in value.split(",") if m.strip()]
@@ -841,6 +877,11 @@ def main(argv=None):
     x.add_argument("--symbol"); x.add_argument("--since", help="e.g. 2025-04-01"); x.set_defaults(f=cmd_ai)
     x = sub.add_parser("filings-summarise", help="Queue AI summaries for the filing IDs given")
     x.add_argument("ids", nargs="+"); x.set_defaults(f=cmd_ai)
+    x = sub.add_parser("ai-eval", help="v0.9: code checks of the AI analyses (quotes, numbers, structure), then counts per eval")
+    x.add_argument("--all", action="store_true", help="re-check everything (default: only what is not checked yet)")
+    x.add_argument("--analysis", metavar="A12", help="check one analysis and show every result in detail")
+    x.add_argument("--failures", type=int, default=30, metavar="N", help="list at most N failed checks (default 30)")
+    x.set_defaults(f=cmd_ai_eval)
     x = sub.add_parser("journal-backup", help="Consistent copy of journal.db (used by backup.sh)"); x.add_argument("dest")
     x.set_defaults(f=cmd_journal_backup)
     x = sub.add_parser("journal-replay", help="Retry journal writes that failed (saved with their error and payload)")
