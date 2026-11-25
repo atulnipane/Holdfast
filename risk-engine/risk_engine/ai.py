@@ -209,7 +209,8 @@ class Caller:
                     raise TemporaryFailure("no Gemini model answered (temporary): " + ", ".join(tried))
                 raise Waiting(f"no {model_class} model has requests left today")
             client = GeminiClient(models=(model,), transport=self.transport, sleep=self.sleep,
-                                  observer=self._record, pace=self._pace)
+                                  observer=self._record, pace=self._pace,
+                                  deadline=getattr(self.s, "ai_request_seconds", None))
             if not client.configured:
                 raise GeminiError("not_configured", "GEMINI_API_KEY is not set")
             try:

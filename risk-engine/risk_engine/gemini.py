@@ -49,6 +49,30 @@ class Reply:
     truncated: bool = False
 
 
+def call_with_deadline(fn, args: tuple, deadline: float | None):
+    """Run fn(*args), but give up after `deadline` seconds in total (v0.8.1.1, FX3). urllib's own timeout covers each
+    read, not finding and connecting to the server: on 21 Nov requests hung for 600 s although the limit was 180 s.
+    A request that does not finish in time raises TimeoutError (a temporary failure: the next model is tried)."""
+    if not deadline:
+        return fn(*args)
+    import threading
+    box: dict = {}
+
+    def run():
+        try:
+            box["r"] = fn(*args)
+        except BaseException as e:            # handed to the caller below
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(deadline)
+    if t.is_alive():
+        raise TimeoutError(f"no answer within {deadline:g} s")
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
 def default_transport(url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, bytes]:
     """(status, body). Network failures raise OSError subclasses; HTTP errors return their status."""
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -114,11 +138,13 @@ def extract_json(text: str):
 class GeminiClient:
     def __init__(self, api_key: str | None = None, models: tuple[str, ...] = MODELS, transport: Callable | None = None,
                  timeout: float = 180, sleep: Callable[[float], None] = time.sleep, base_url: str = BASE_URL,
-                 observer: Callable[[dict], None] | None = None, pace: Callable[[str], None] | None = None):
+                 observer: Callable[[dict], None] | None = None, pace: Callable[[str], None] | None = None,
+                 deadline: float | None = None):
         self._key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
         self.models, self.timeout, self.base_url = tuple(models), timeout, base_url
         self._transport, self._sleep = transport or default_transport, sleep
         self._observer, self._pace = observer, pace
+        self.deadline = deadline                       # total seconds per request, connecting included (FX3)
         self.dead: dict[str, str] = {}                 # model -> why it is skipped (a code, never a body)
         self.temporary: dict[str, str] = {}            # model -> its last temporary failure in this client's last call
         self.failures: list[str] = []                  # "model=outcome" for every model tried in the last call
@@ -153,7 +179,8 @@ class GeminiClient:
                     self._pace(model)
                 t0 = time.monotonic()
                 try:
-                    status, raw = self._transport(self.base_url, headers, body, self.timeout)
+                    status, raw = call_with_deadline(self._transport, (self.base_url, headers, body,
+                                                     min(self.timeout, self.deadline or self.timeout)), self.deadline)
                 except (OSError, TimeoutError):
                     status, raw = 0, b""                      # network trouble: treated like a temporary failure
                 ms = int((time.monotonic() - t0) * 1000)

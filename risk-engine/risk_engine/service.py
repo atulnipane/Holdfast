@@ -27,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.8.1", docs_url=None, redoc_url=None, openapi_url=None)   # P12: no open pages
+app = FastAPI(title="Risk engine", version="0.8.1.1", docs_url=None, redoc_url=None, openapi_url=None)   # P12: no open pages
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()
@@ -704,20 +704,30 @@ def _synth_off(st: Store) -> dict | None:
     return None
 
 
+def _unknown(st: Store, j, symbols: list[str]) -> list[str]:
+    """P7 (v0.8.1.1, FX1): symbols the engine has never seen. Known = a trade, a Kite holding, an NSE price, a filing
+    or calendar entry, or the watchlist. Archived articles do NOT count: n8n's news search archives whatever it finds
+    under the symbol asked for, so an unknown symbol would otherwise look known by the time /synthesis/run checks."""
+    known = set(st.isin_map()) | {t.symbol for t in st.trades()} | {r.get("symbol") for r in st.live().values()}
+    known |= {str(x).upper() for x in (j.get_meta("watchlist") or [])}
+    for table in ("filings", "calendar"):
+        known |= {r[0] for r in j.db.execute(f"SELECT DISTINCT symbol FROM {table} WHERE symbol IS NOT NULL")}
+    known |= {str(x).split("-")[0] for x in known if x}
+    out = []
+    for raw in symbols:
+        s = str(raw or "").strip().upper()
+        if s and s not in known and s.split("-")[0] not in known and not st.last_close(s):
+            out.append(s)
+    return out
+
+
 def _unknown_symbols(st: Store, j, body: SynthIn) -> dict | None:
-    """P7: /synth STOCK for a stock the engine has never seen (no trades, no NSE price, no filings or articles,
-    not in the watchlist) is refused instead of asking Gemini with no evidence."""
-    if not body.symbols:
-        return None
-    from . import capture
-    known = capture.known_symbols(st, extra=[str(x) for x in (j.get_meta("watchlist") or [])], journal=j)
-    bad = [s.strip().upper() for s in body.symbols if s and s.strip()
-           and s.strip().upper() not in known and s.strip().upper().split("-")[0] not in known
-           and not st.last_close(s.strip().upper())]
+    """/synth STOCK for a stock the engine has never seen is refused instead of asking Gemini with no evidence."""
+    bad = _unknown(st, j, body.symbols) if body.symbols else []
     if not bad:
         return None
     return {"ok": False, "reason": "unknown_symbol", "chat_id": body.chat_id,
-            "message": f"I don't know {', '.join(bad)}: no trades, NSE prices, filings or articles. Check the symbol"}
+            "message": f"I don't know {', '.join(bad)}: no trades, NSE prices or filings. Check the symbol"}
 
 
 @app.post("/synthesis/prepare", dependencies=[Depends(auth)])
@@ -730,9 +740,13 @@ def synthesis_prepare(body: SynthIn):
         return off
     _remember_sectors(body.sectors)
     syms, ends = _synth_plan(st, body)
-    # P7's unknown-symbol check is in /synthesis/run only: n8n sends any refusal from here to its "switched off" message
-    return {"ok": True, "ends": ends, "symbols": syms, "search": news_gaps(journal(), syms, ends), "chat_id": body.chat_id,
-            "fresh": body.fresh}
+    j = journal()
+    # P7 (FX1): never search news for an unknown symbol (its articles would make it look known). It stays in
+    # "symbols" so that /synthesis/run refuses it; this endpoint answers ok, because n8n shows any refusal from here
+    # as "switched off".
+    unknown = _unknown(st, j, body.symbols) if body.symbols else []
+    return {"ok": True, "ends": ends, "symbols": syms, "search": news_gaps(j, [s for s in syms if s not in unknown], ends),
+            "unknown": unknown, "chat_id": body.chat_id, "fresh": body.fresh}
 
 
 @app.post("/synthesis/run", dependencies=[Depends(auth)])

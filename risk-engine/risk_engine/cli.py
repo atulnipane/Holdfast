@@ -390,6 +390,28 @@ def cmd_ai(a):
         if s["cancelled"]:
             print(f"  STOPPED FOR GOOD: {s['cancelled']} job(s), never run again (list: ai-cancelled)")
         return
+    if a.cmd == "ai-probe":                                       # v0.8.1.1 (FX5): which models answer this key
+        from .gemini import GeminiClient, GeminiError
+        s = st.settings()
+        ai.ensure(j)                                              # the call log may not exist yet on a fresh journal
+        models = list(dict.fromkeys(list(s.ai_flash_models) + list(s.ai_lite_models)))
+
+        def record(call):
+            ai.count(j, call["model"])
+            ai.record_call(j, call, {"kind": "probe", "prompt_version": "probe"})
+        for m in models:
+            c = GeminiClient(models=(m,), observer=record, deadline=s.ai_request_seconds)
+            if not c.configured:
+                sys.exit("GEMINI_API_KEY is not set in the engine.")
+            try:
+                c.chat("Reply with exactly one word.", "Say: pong", max_tokens=16)
+                verdict = "answers"
+            except GeminiError:
+                why = c.dead.get(m) or c.temporary.get(m) or ", ".join(c.failures) or "failed"
+                verdict = ("refused or used up for today: " if m in c.dead else "temporary trouble: ") + why
+            print(f"  {m:24} {verdict}")
+        print("Keep the models that answer, in your order, e.g.: settings --set ai_flash_models=gemini-3.8-flash,gemini-3.6-flash")
+        return
     if a.cmd == "ai-cancelled":
         rows = ai.cancelled(j)
         for r in rows:
@@ -675,10 +697,21 @@ def cmd_documents(a):
 
 SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions", "card_enabled",
             "sector_enabled", "thesis_enabled", "synthesis_enabled")
+def model_list(value: str) -> list[str]:
+    """'gemini-3.8-flash, gemini-3.6-flash' -> a model chain, in order (v0.8.1.1, FX5). Empty is refused."""
+    out = [m.strip() for m in value.split(",") if m.strip()]
+    if not out:
+        raise ValueError("empty")
+    return out
+
+
+model_list.__name__ = "comma-separated list of model names"
+
 NUMBERS = {"dedupe_minutes": int, "reason_max_words": int, "prompt_days": int, "prompt_max": int,
            "article_timeout": int, "article_pause": float, "article_max_attempts": int, "article_min_words": int,
            "noreason_sold_days": int, "snapshot_cutoff": str, "journal_busy_seconds": int,
-           "ai_max_attempts": int, "ai_max_temp_failures": int}     # settings --set name=value
+           "ai_max_attempts": int, "ai_max_temp_failures": int, "ai_request_seconds": int,
+           "ai_flash_models": model_list, "ai_lite_models": model_list}     # settings --set name=value
 
 
 def cmd_settings(a):
@@ -797,6 +830,8 @@ def main(argv=None):
     x = sub.add_parser("ai-calls", help="Every request sent to Gemini: list, or one in full with --show")
     x.add_argument("--job", type=int); x.add_argument("--limit", type=int, default=20)
     x.add_argument("--show", type=int, metavar="ID", help="one call in full: prompt and reply"); x.set_defaults(f=cmd_ai)
+    sub.add_parser("ai-probe", help="One tiny request to each Gemini model in the chains: which ones answer your key "
+                   "(uses one request per model)").set_defaults(f=cmd_ai)
     x = sub.add_parser("ai-run", help="Work through the AI queue now"); x.add_argument("--limit", type=int, default=100)
     x.set_defaults(f=cmd_ai)
     x = sub.add_parser("analyse", help="Queue a results analysis and/or management view for a stock")
