@@ -125,7 +125,7 @@ def gtt_advice(v, gtts, s) -> tuple[str, str]:
     spec = disaster_spec(v, s)
     if not spec:
         return "none", ""
-    set_line = f"set one GTT: sell {spec['qty']:g}, trigger {inr(spec['trigger'])}, limit {inr(spec['limit'])}"
+    set_line = f"set one GTT for {spec['qty']:g} shares, trigger {inr(spec['trigger'])}, limit {inr(spec['limit'])}"   # v0.10.1 W4
     if not stop_gtts:
         return "create", f"No GTT: {set_line}"
     cur = max(g["stop_trigger"] for g in stop_gtts)
@@ -348,7 +348,7 @@ def cmd_stop(store, args: list[str], today: date) -> str:
     lines = [f"🎯 <b>{esc(sym)}</b>: chart stop for your buy of {t.held:g} @ {inr(t.price)} ({t.trade.trade_date:%-d %b}) {what}.",
              f"Thesis stop for the position: <b>{inr(v.final)}</b> ({esc(v.source.lower())}), checked weekly."]
     if g:
-        lines.append(f"GTT (disaster stop): sell {g['qty']:g}, trigger {inr(g['trigger'])}, limit {inr(g['limit'])}.")
+        lines.append(f"GTT (disaster stop): {g['qty']:g} shares, trigger {inr(g['trigger'])}, limit {inr(g['limit'])}.")   # W5
     return "\n".join(lines)
 
 
@@ -387,10 +387,10 @@ def review_text(rows: list[dict], s, today: date, preview: bool = False) -> str:
     first = [r for r in rows if r["below_count"] >= 1 and not r["sell"]]
     ok = [r for r in rows if r["below_count"] == 0]
     if sell:
-        lines.append("\n🔴 <b>Sell on Monday</b> (closed below the stop {0} weeks running)".format(s.exit_closes))
+        lines.append("\n🔴 <b>Stop condition</b> (closed below the stop {0} weeks running)".format(s.exit_closes))   # W6
         lines += [f"• <b>{esc(r['symbol'])}</b>: close {inr(r['close'])} ≤ stop {inr(r['stop'])}" for r in sell]
     if first:
-        lines.append("\n🟡 <b>Below the stop this week</b> (watch: one more weekly close below means sell)")
+        lines.append("\n🟡 <b>Below the stop this week</b> (watch: one more weekly close below is a stop condition)")   # W7
         lines += [f"• <b>{esc(r['symbol'])}</b>: close {inr(r['close'])} ≤ stop {inr(r['stop'])}" for r in first]
     if ok:
         lines.append("\n🟢 <b>Above the stop</b>")
@@ -451,6 +451,9 @@ def handle_command(store, text: str, today: date | None = None, journal=None) ->
         jr = journal if journal is not None else journal_for(store, create=False)
         sym = args[0].upper()
         if jr is None or not reasons(jr, sym):
+            from .core import is_core
+            if is_core(store, jr, sym):                                   # v0.10.1 F3: a core stock has no orders
+                return f"No reason recorded for {esc(sym)} yet: <code>/why {esc(sym)} your reason</code> records one."
             return f"No reason recorded for {esc(sym)} yet: <code>/noreason</code> lists the orders, <code>/reason T12 why</code> records one."
         queue_thesis(store, jr, sym, "manual", priority=0)
         return (f"🔎 Thesis check for <b>{esc(sym)}</b> started. It usually takes 1–2 minutes; it arrives in the next brief or "

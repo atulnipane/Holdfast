@@ -493,6 +493,14 @@ def cmd_filings_status(a):
     r1 = sum(1 for v in states.values() if v.get("round1")); r2 = sum(1 for v in states.values() if v.get("round2"))
     print(f"back-fill: round 1 done for {r1} of {len(syms)} stocks, round 2 for {r2} of {len(syms)}"
           + ("  (complete)" if syms and r2 == len(syms) else ""))
+    from .core import core_list                                  # v0.10.1 F1: core stocks counted on their own line
+    core = [c for c in core_list(st, j) if c not in syms]
+    if core:
+        cs = {c: j.get_meta(f"backfill:{c}", {}) for c in core}
+        c1 = sum(1 for v in cs.values() if v.get("round1")); c2 = sum(1 for v in cs.values() if v.get("round2"))
+        print(f"🏛 core: round 1 done for {c1} of {len(core)}, round 2 for {c2} of {len(core)}"
+              + ("  (complete)" if c2 == len(core) else ""))
+        syms = syms + core
     pdf = sum(len(j.get_meta(f"needs_pdf:{s_}", {}) or {}) for s_ in syms)
     st_ = j.stats()
     print(f"stored: {st_['filings']} filings, {st_['results']} results, {st_['calendar']} calendar entries, "
@@ -653,7 +661,14 @@ def cmd_filings(a):
     from .filings import FilingsService, holdings_symbols
     st, j = Store(a.db), _journal(a)
     held = [] if a.no_holdings else holdings_symbols(st)
-    symbols = held + sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()} - set(held))   # holdings first
+    remembered = []                                  # v0.10.1 F2: the remembered core list and watchlist, as n8n sends
+    if not a.no_holdings:                            # (--no-holdings: only the symbols given, as before)
+        from .core import core_list
+        for s_ in core_list(st, j) + list(j.get_meta("watchlist") or []):
+            if s_ not in held and s_ not in remembered:
+                remembered.append(s_)
+    given = sorted({x.strip().upper() for x in (a.symbols or "").split(",") if x.strip()} - set(held) - set(remembered))
+    symbols = held + remembered + given              # holdings, then core and watchlist, then extra symbols
     if not symbols:
         print("No symbols: give --symbols A,B or hold something."); return
     from pathlib import Path
@@ -819,7 +834,7 @@ def main(argv=None):
         x.add_argument("--" + k.replace("_", "-"), dest=k, choices=["on", "off"], help="Stage 6 switch")
     x.add_argument("--set", action="append", metavar="NAME=VALUE", help="change a Stage 6 number, e.g. --set prompt_days=5")
     x.set_defaults(f=cmd_settings)
-    for name, helptext in (("filings-fetch", "Fetch NSE filings for holdings (+ --symbols) into journal.db"),
+    for name, helptext in (("filings-fetch", "Fetch NSE filings for holdings, the remembered core list and watchlist (+ --symbols) into journal.db"),
                            ("filings-backfill", "Back-fill: round 1 = latest 4 quarters for all stocks, round 2 = the 4 before")):
         x = sub.add_parser(name, help=helptext)
         x.add_argument("--symbols", help="comma-separated extra symbols (your watchlist)")

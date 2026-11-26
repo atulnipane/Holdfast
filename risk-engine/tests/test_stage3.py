@@ -85,9 +85,9 @@ def test_weekly_review_two_closes_below_then_sell_monday():
     assert not out_mon["sell_today"]
     out2 = run_sync(st, FakeKite(HOLD, [], GTT_SPLIT), FRI + timedelta(days=7), fetch_prices=False)
     assert out2["review"][0]["below_count"] == 2 and out2["review"][0]["sell"]
-    assert "Sell on Monday" in out2["message"]
+    assert "Stop condition" in out2["message"] and "Sell on Monday" not in out2["message"]     # v0.10.1 W6
     mon = run_sync(st, FakeKite(HOLD, [], GTT_SPLIT), MON + timedelta(days=7), fetch_prices=False)
-    assert mon["sell_today"][0]["symbol"] == "ASIANPAINT" and "Sell today" in mon["message"]
+    assert mon["sell_today"][0]["symbol"] == "ASIANPAINT" and "Stop condition" in mon["message"]   # W1
 
 
 def test_a_close_back_above_resets_the_count():

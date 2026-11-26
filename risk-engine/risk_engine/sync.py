@@ -239,8 +239,8 @@ def telegram_message(summary: dict, today: date, s=None) -> str:
         n = s.exit_closes if s is not None else 2                      # P13: follows the exit_closes setting
         closes = {1: "one weekly close", 2: "two weekly closes", 3: "three weekly closes", 4: "four weekly closes"}.get(
             n, f"{n} weekly closes")
-        lines += ["", f"🔴 <b>Sell today</b> ({closes} below the thesis stop)"]
-        lines += [f"• <b>{esc(x['symbol'])}</b>: sell {x['qty']:g} · closed {inr(x['close'])} ≤ stop {inr(x['stop'])} ({x['week']})"
+        lines += ["", f"🔴 <b>Stop condition</b> ({closes} below the thesis stop)"]           # v0.10.1 W1 (was "Sell today")
+        lines += [f"• <b>{esc(x['symbol'])}</b>: {x['qty']:g} shares · closed {inr(x['close'])} ≤ stop {inr(x['stop'])} ({x['week']})"   # W2
                   for x in summary["sell_today"]]
     todo = [p for p in summary["positions"] if p["action"] in ("change", "create", "delete")]
     if todo:

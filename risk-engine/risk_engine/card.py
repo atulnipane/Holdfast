@@ -3,8 +3,9 @@
 Sections (spec section 7 and answers V8-10…V8-12, 20 Nov 2026):
 - Results in R: every sale in the month, matched first-in, first-out against its buys and their stops.
 - Stops that saved or cost money: each sale on the stop rule, against the price 20 trading days later.
-- Discipline on Monday sales: each Friday sell signal (2 weekly closes below the thesis stop) — sold on the next
-  trading day (on time), later (late) or not (open). Sales without a signal or a stop are listed as discretionary.
+- Discipline after stop conditions (v0.10.1 wording, was "Discipline on Monday sales"): each stop condition reported on a
+  Friday (2 weekly closes below the thesis stop) — sold on the next trading day (on time), later (late) or not (open).
+  Sales without a stop condition or a stop are listed as discretionary. Informational: a record of your own decisions.
 - Heat: from the daily snapshots in the month.
 - Alert effectiveness: the month's alerts (the /alertstats rules).
 - Trades with and without a reason.
@@ -262,12 +263,12 @@ def render_markdown(d: dict) -> str:
            + ("no price after the sale yet" if x.get("saved") is None else
               f"{'saved' if x['saved'] >= 0 else 'cost'} {inr(abs(x['saved']))} ({_r(x['saved_r'])}), {x['note']}")
            for x in stops] or ["No stop sales this month."]
-    md += ["", "## Discipline on Monday sales", "_Each Friday sell signal (closes below the thesis stop): sold the next trading day?_", ""]
-    md += [f"- {x['symbol']}: signal {x['signal']} (close {inr(x['close'])} vs stop {inr(x['stop'])}): **{x['status']}**, {x['detail']}"
-           for x in d["discipline"]] or ["No sell signals this month (weekly reviews are recorded from 16 Nov 2026)."]
+    md += ["", "## Discipline after stop conditions", "_Each stop condition reported on a Friday (closes below the thesis stop): sold the next trading day?_", ""]
+    md += [f"- {x['symbol']}: stop condition {x['signal']} (close {inr(x['close'])} vs stop {inr(x['stop'])}): **{x['status']}**, {x['detail']}"
+           for x in d["discipline"]] or ["No stop conditions this month (weekly reviews are recorded from 16 Nov 2026)."]
     disc = [x for x in d["sales"] if x["kind"] == "discretionary"]
     if disc:
-        md += ["", "Discretionary sales (no signal, above the stop): " + ", ".join(f"{x['symbol']} {x['date']}" for x in disc)]
+        md += ["", "Discretionary sales (no stop condition, above the stop): " + ", ".join(f"{x['symbol']} {x['date']}" for x in disc)]
     md += ["", "## Heat"]
     h = d["heat"]
     md.append("No snapshots this month (daily snapshots start 19 Nov 2026)." if not h else
@@ -310,7 +311,7 @@ def render_telegram(d: dict, analysis_id: str | None) -> str:
         lines.append(f"• Stop sales: {len(stops)}, net {'saved' if net >= 0 else 'cost'} {inr(abs(net))}")
     if d["discipline"]:
         c = {k: sum(1 for x in d["discipline"] if x["status"] == k) for k in ("on time", "late", "open")}
-        lines.append(f"• Sell signals: {len(d['discipline'])} ({c['on time']} on time, {c['late']} late, {c['open']} open)")
+        lines.append(f"• Stop conditions: {len(d['discipline'])} ({c['on time']} on time, {c['late']} late, {c['open']} open)")
     if d["heat"]:
         lines.append(f"• Heat: average {d['heat']['avg']:.2%}, highest {d['heat']['max']:.2%} (cap {d['cap']:.0%})")
     a = d["alerts"]

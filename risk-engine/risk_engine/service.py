@@ -793,7 +793,10 @@ def synthesis_run(body: SynthIn):
         if not out.get("already_running") or _t.monotonic() > deadline:
             break
         _t.sleep(15)
-    return {"ok": True, "run": {k: v for k, v in out.items() if k != "errors"}, "chat_id": body.chat_id, **digest(st, j, syms, ends)}
+    result = digest(st, j, syms, ends)
+    for text in result.get("messages") or []:     # v0.10.1 P17: log the synthesis messages, as the stop check does
+        _log_own(st, text, "weekly_synthesis")
+    return {"ok": True, "run": {k: v for k, v in out.items() if k != "errors"}, "chat_id": body.chat_id, **result}
 
 
 @app.post("/ai/run", dependencies=[Depends(auth)])
