@@ -169,11 +169,13 @@ def results_analysis(store, journal: Journal, caller, job, payload) -> dict:
 
 
 def _thesis_after(store, journal: Journal, symbol: str, trigger: str):
-    """V8-6: a new result or management view of a holding with reasons queues its thesis check at once."""
+    """V8-6: a new result or management view of a holding (or, v0.10.0, a core stock) with reasons queues its
+    thesis check at once."""
+    from . import core as core_
     from .filings import holdings_symbols
     from .synthesis import queue_thesis
     try:
-        if symbol in holdings_symbols(store):
+        if symbol in holdings_symbols(store) or core_.is_core(store, journal, symbol):
             queue_thesis(store, journal, symbol, trigger)
     except Exception:                       # never fails the analysis that triggered it
         pass
@@ -366,13 +368,13 @@ def enqueue_from_fetch(journal: Journal, summary: dict, backfill: bool = False) 
     return n
 
 
-def enqueue_mgmt(journal: Journal, symbol: str, quarter: str, backfill: bool = False) -> int:
+def enqueue_mgmt(journal: Journal, symbol: str, quarter: str, backfill: bool = False, priority: int | None = None) -> int:
     """Queue a management view for a quarter; if one was done but a document arrived since, queue it again."""
     ai.ensure(journal)
     row = journal.db.execute("SELECT id, status, result FROM ai_jobs WHERE kind='mgmt_view' AND symbol=? AND ref=?",
                              (symbol, quarter)).fetchone()
     if row is None:
-        return int(ai.enqueue(journal, "mgmt_view", symbol, quarter, {"backfill": backfill}))
+        return int(ai.enqueue(journal, "mgmt_view", symbol, quarter, {"backfill": backfill}, priority=priority))
     if row["status"] == "done":
         used = set(json.loads(row["result"] or "{}").get("urls", []))
         if any(f["pdf_url"] not in used for f in call_documents(journal, symbol, quarter)):
@@ -382,15 +384,18 @@ def enqueue_mgmt(journal: Journal, symbol: str, quarter: str, backfill: bool = F
     return 0
 
 
-def enqueue_mgmt_backfill(journal: Journal, symbols: list[str], quarters_back: int = 4) -> int:
-    """Decision Q16: management views for the last 4 quarters of each stock (priority 5, holdings first as given)."""
+def enqueue_mgmt_backfill(journal: Journal, symbols: list[str], quarters_back: int = 4, core: list[str] | None = None) -> int:
+    """Decision Q16: management views for the last 4 quarters of each stock (priority 5, holdings first as given).
+    v0.10.0 (answers 6, 7): a core stock's back-fill gets priority 6, after every other back-fill. `core` is the
+    caller's core.core_list (switch on, Zerodha holdings excluded)."""
+    core = set(core or [])
     n = 0
     for sym in symbols:
         qs = sorted({quarter_before(date.fromisoformat(r["filed_at"][:10])) for r in journal.db.execute(
             "SELECT filed_at FROM filings WHERE symbol=? AND cls='call' AND subject IN ('transcript','presentation')", (sym,))},
             reverse=True)[:quarters_back]
         for q in qs:
-            n += enqueue_mgmt(journal, sym, q, backfill=True)
+            n += enqueue_mgmt(journal, sym, q, backfill=True, priority=6 if sym.upper() in core else None)
     return n
 
 

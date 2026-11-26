@@ -202,10 +202,13 @@ def synthesis_job(store, journal: Journal, caller, job, payload) -> dict:
     sym, end = job["symbol"], job["ref"]
     start = (date.fromisoformat(end) - timedelta(days=6)).isoformat()
     ctx = context(store, journal, sym, start, end)
+    from . import core as core_
+    is_core = not ctx["held"] and core_.is_core(store, journal, sym)          # v0.10.0
     thesis = None
-    if ctx["held"] and store.settings().thesis_enabled and reasons(journal, sym):
+    if (ctx["held"] or is_core) and store.settings().thesis_enabled and reasons(journal, sym):
         thesis = thesis_check(store, journal, caller, sym, start, end, "weekly")
-    user = (f"Stock: {sym} ({'held' if ctx['held'] else 'watchlist'})\nWeek: {start} to {end}\n\n"
+    role = "held" if ctx["held"] else ("core holding, held outside this system" if is_core else "watchlist")
+    user = (f"Stock: {sym} ({role})\nWeek: {start} to {end}\n\n"
             f"Evidence:\n{ai.data_block(_prompt_context(ctx))}")
     if thesis and thesis.get("verdict"):
         user += f"\n\nThesis check this week: {thesis['verdict']}"
@@ -265,10 +268,13 @@ def queue_weeks(journal: Journal, symbols: list[str], ends: list[str], fresh: bo
 
 
 def digest(store, journal: Journal, symbols: list[str], ends: list[str]) -> dict:
-    """The messages for the given weeks: holdings first, then the watchlist; stocks not ready are listed."""
+    """The messages for the given weeks: holdings first, then 🏛 core (v0.10.0), then the watchlist; stocks not
+    ready are listed."""
+    from . import core as core_
     from .filings import holdings_symbols
     held = set(holdings_symbols(store))
-    order = sorted({s.upper() for s in symbols}, key=lambda s: (s not in held, s))
+    core = set(core_.core_list(store, journal))
+    order = sorted({s.upper() for s in symbols}, key=lambda s: (0 if s in held else 1 if s in core else 2, s))
     messages, ready, pending = [], [], []
     for end in ends:
         start = (date.fromisoformat(end) - timedelta(days=6)).isoformat()
@@ -282,7 +288,7 @@ def digest(store, journal: Journal, symbols: list[str], ends: list[str]) -> dict
                 continue
             a = dict(a)
             ready.append(a["id"])
-            blocks.append(block(store, journal, a, sym in held, start, end))
+            blocks.append(block(store, journal, a, sym in held, start, end, core=sym in core))
         if waiting:
             pending += waiting
             blocks.append(f"⏳ Not ready yet: {esc(', '.join(waiting))} (Gemini busy or out of today's quota; they come with "
@@ -296,11 +302,11 @@ def digest(store, journal: Journal, symbols: list[str], ends: list[str]) -> dict
     return {"messages": messages, "ready": len(ready), "pending": pending}
 
 
-def block(store, journal: Journal, a: dict, held: bool, start: str, end: str) -> str:
+def block(store, journal: Journal, a: dict, held: bool, start: str, end: str, core: bool = False) -> str:
     data = json.loads(a["data_json"] or "{}")
     sym = a["symbol"]
     isin = _isin(store, sym)
-    head = f"<b>{esc(sym)}</b>" if held else f"👀 <b>{esc(sym)}</b>"
+    head = f"<b>{esc(sym)}</b>" if held else (f"🏛 <b>{esc(sym)}</b>" if core else f"👀 <b>{esc(sym)}</b>")
     if held:
         snap = journal.db.execute("SELECT current_r FROM snapshots WHERE symbol=? AND date<=? ORDER BY date DESC LIMIT 1", (sym, end)).fetchone()
         if snap and snap["current_r"] is not None:
@@ -314,6 +320,8 @@ def block(store, journal: Journal, a: dict, held: bool, start: str, end: str) ->
         lines.append(f"{VERDICTS[th['verdict']]} Thesis: {th['verdict'].replace('_', ' ')} · /full_{th['analysis']}")
     elif held:
         lines.append("▫️ Thesis: no reason recorded (/noreason)")
+    elif core:
+        lines.append("▫️ Thesis: no reason recorded (/why STOCK your reason)")
     if data.get("watch"):
         lines.append(f"👁 {esc(data['watch'])}")
     from .evals import warning                                        # v0.9: a failed code check adds one line (V9-4)

@@ -1,2 +1,2 @@
 """Risk engine: tranche-level R accounting and one final stop per position."""
-__version__ = "0.9.0"
+__version__ = "0.10.0"

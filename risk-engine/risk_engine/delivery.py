@@ -32,16 +32,32 @@ def watchlist(journal: Journal) -> list[str]:
     return journal.get_meta("watchlist", []) or []
 
 
-def universe(store, journal: Journal) -> tuple[list[str], set[str]]:
-    """(holdings + watchlist symbols, the watchlist-only set used for the 👀 mark)."""
+class Marks(set):
+    """The watchlist-only set (for the 👀 mark), which also knows the core stocks (🏛, v0.10.0)."""
+    def __init__(self, watch=(), core=()):
+        super().__init__(watch)
+        self.core = set(core)
+
+
+def universe(store, journal: Journal) -> tuple[list[str], Marks]:
+    """(holdings + 🏛 core + watchlist symbols in that order, the marks). Core only with core_enabled (v0.10.0)."""
+    from . import core as core_
     from .filings import holdings_symbols
     held = holdings_symbols(store)
-    watch = sorted(set(watchlist(journal)) - set(held))
-    return held + watch, set(watch)
+    core = [s for s in core_.core_list(store, journal) if s not in held]
+    watch = sorted(set(watchlist(journal)) - set(held) - set(core))
+    return held + core + watch, Marks(watch, core)
 
 
 def mark(sym: str, watch: set[str]) -> str:
+    if sym in getattr(watch, "core", ()):
+        return f"🏛 <b>{esc(sym)}</b>"
     return f"👀 <b>{esc(sym)}</b>" if sym in watch else f"<b>{esc(sym)}</b>"
+
+
+def who(marks) -> str:
+    """'holdings and 👀 watchlist', or with core stocks 'holdings, 🏛 core and 👀 watchlist' (for headings and footers)."""
+    return "holdings, 🏛 core and 👀 watchlist" if getattr(marks, "core", None) else "holdings and 👀 watchlist"
 
 
 def filing_text(f: dict) -> str:
@@ -212,7 +228,7 @@ def filings_section(store, journal: Journal) -> list[str]:
     mark_announced(journal, news)
     if not lines and not problems:
         return []
-    return ["", "📢 <b>Filings today</b> (holdings and 👀 watchlist)"] + (lines or ["• Nothing new."]) + problems
+    return ["", f"📢 <b>Filings today</b> ({who(news['watch'])})"] + (lines or ["• Nothing new."]) + problems
 
 
 # ---------------- 8:50 AM: the Morning Brief ----------------
@@ -257,7 +273,7 @@ def morning_brief(store, journal: Journal, today: date) -> str:
     if news_l:
         lines += ["", "<b>New filings</b>"] + news_l
     lines += [""] + problems if problems else []
-    lines += ["", f"<i>Holdings and 👀 watchlist ({len(syms)} stocks) · next 7 days · filings not announced before</i>"]
+    lines += ["", f"<i>{who(watch)[:1].upper() + who(watch)[1:]} ({len(syms)} stocks) · next 7 days · filings not announced before</i>"]
     return "\n".join(lines)
 
 
@@ -287,7 +303,7 @@ def weekly_filings(store, journal: Journal, today: date, days: int = 7) -> str:
         lines += ["", "<b>Next week</b>"] + nxt
     if len(lines) == 1:
         lines.append("Nothing filed this week.")
-    lines += ["", f"<i>Last {days} days and next 7 · holdings and 👀 watchlist</i>"]
+    lines += ["", f"<i>Last {days} days and next 7 · {who(watch)}</i>"]
     return "\n".join(lines)
 
 
@@ -312,7 +328,7 @@ def cmd_calendar(store, journal: Journal, args: list[str], today: date) -> str:
     head = f"📅 <b>Calendar</b>"
     body = lines or ["Nothing scheduled."]
     return "\n".join([head] + body + ["", f"<i>Next {days} days (today to {(today + timedelta(days=days)).strftime('%-d %b')}) · "
-                                             f"holdings and 👀 watchlist · e.g. /calendar 15</i>"])
+                                             f"{who(watch)} · e.g. /calendar 15</i>"])
 
 
 def cmd_filings(store, journal: Journal, args: list[str], today: date) -> str:

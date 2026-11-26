@@ -732,7 +732,7 @@ def cmd_ai_eval(a):
 
 
 SWITCHES = ("capture_enabled", "filings_enabled", "analysis_enabled", "adjust_corporate_actions", "card_enabled",
-            "sector_enabled", "thesis_enabled", "synthesis_enabled", "ai_checks_enabled")
+            "sector_enabled", "thesis_enabled", "synthesis_enabled", "ai_checks_enabled", "core_enabled")
 def model_list(value: str) -> list[str]:
     """'gemini-3.8-flash, gemini-3.6-flash' -> a model chain, in order (v0.8.1.1, FX5). Empty is refused."""
     out = [m.strip() for m in value.split(",") if m.strip()]

@@ -27,7 +27,7 @@ KITE_API_KEY = os.environ.get("KITE_API_KEY", "")
 
 JOURNAL_PATH = os.environ.get("JOURNAL_PATH", "")
 
-app = FastAPI(title="Risk engine", version="0.8.1.1", docs_url=None, redoc_url=None, openapi_url=None)   # P12: no open pages
+app = FastAPI(title="Risk engine", version="0.10.0", docs_url=None, redoc_url=None, openapi_url=None)   # P12: no open pages
 _backfill = {"running": False, "log": []}
 _filings = {"running": False, "last": None}
 _filings_lock = threading.Lock()
@@ -299,6 +299,7 @@ class FetchIn(BaseModel):
     holdings: bool = True
     wait: bool = False               # True: run now and return the summary (CLI, tests); False: run in the background
     sectors: dict[str, str] = {}     # v0.8: Stock Names column sector_index ({SYMBOL: NSE index name})
+    core: Optional[list[str]] = None  # v0.10.0: Stock Names rows with status or stock_type `core` (None: keep the last list)
 
 
 def _run_filings(kind: str, symbols: list[str], mode: str, isin_map: dict):
@@ -324,17 +325,27 @@ def _run_filings(kind: str, symbols: list[str], mode: str, isin_map: dict):
 
 
 def _filings_symbols(st: Store, watchlist: list[str], holdings: bool) -> list[str]:
-    """Holdings first (sorted), then watchlist stocks not held (sorted): the back-fill order (decision R10)."""
+    """Holdings first (sorted), then 🏛 core stocks (v0.10.0, with core_enabled), then watchlist stocks (sorted): the
+    fetch and back-fill order (decision R10; answer 6 of v0.10.0)."""
+    from . import core as core_
     from .filings import holdings_symbols
     held = holdings_symbols(st) if holdings else []
-    watch = sorted({x.strip().upper() for x in watchlist if x and x.strip()} - set(held))
-    return held + watch
+    core = [s for s in core_.core_list(st, journal()) if s not in held]
+    watch = sorted({x.strip().upper() for x in watchlist if x and x.strip()} - set(held) - set(core))
+    return held + core + watch
 
 
 def _remember_watchlist(watchlist: list[str]):
     """n8n sends the Stock Names `watch` rows with each fetch; the 4:15 PM message and the brief use the last list."""
     if watchlist:
         journal().set_meta("watchlist", sorted({x.strip().upper() for x in watchlist if x and x.strip()}))
+
+
+def _remember_core(core: list[str] | None):
+    """v0.10.0: n8n sends the core rows with each fetch; kept even while core_enabled is off, used only when on."""
+    if core is not None:
+        from . import core as core_
+        core_.remember(journal(), core)
 
 
 def _remember_sectors(sectors: dict[str, str]) -> dict | None:
@@ -370,6 +381,7 @@ def filings_fetch(body: FetchIn):
         raise HTTPException(status_code=400, detail="mode must be morning, evening or saturday")
     if store().settings().filings_enabled:
         _remember_watchlist(body.watchlist)
+    _remember_core(body.core)
     _remember_sectors(body.sectors)
     return _filings_job("fetch", body.watchlist, body.mode, body.holdings, body.wait)
 
@@ -644,7 +656,8 @@ def _after_filings(kind: str, out: dict, symbols: list[str]):
             analyst.enqueue_from_fetch(j, out)
         elif out.get("round") == 1 and out.get("done"):
             analyst.enqueue_from_fetch(j, {"needs_pdf": out.get("needs_pdf", [])}, backfill=True)
-            analyst.enqueue_mgmt_backfill(j, out["done"])
+            from . import core as core_
+            analyst.enqueue_mgmt_backfill(j, out["done"], core=core_.core_list(st, j))
         _start_ai(st)
     except Exception as e:
         from . import capture
@@ -692,8 +705,13 @@ def _synth_plan(st: Store, body: SynthIn) -> tuple[list[str], list[str]]:
         syms = [s.strip().upper() for s in body.symbols if s and s.strip()]
     else:
         rows = [r for r in body.stocks if str(r.get("symbol", "")).strip()]
-        syms = sorted({str(r["symbol"]).strip().upper() for r in rows
-                       if str(r.get("status", "")).strip().lower() in ("held", "", "watch")} | set(holdings_symbols(st)))
+        syms = {str(r["symbol"]).strip().upper() for r in rows
+                if str(r.get("status", "")).strip().lower() in ("held", "", "watch")
+                and str(r.get("stock_type", "")).strip().lower() != "core"} | set(holdings_symbols(st))
+        if st.settings().core_enabled:                                     # v0.10.0: core rows too
+            from . import core as core_
+            syms |= set(core_.from_rows(rows)) | set(core_.core_list(st, journal()))
+        syms = sorted(syms)
     today = date.fromisoformat(body.end) if body.end else date.today()
     return syms, week_ends(today, body.weeks)
 
@@ -712,6 +730,8 @@ def _unknown(st: Store, j, symbols: list[str]) -> list[str]:
     under the symbol asked for, so an unknown symbol would otherwise look known by the time /synthesis/run checks."""
     known = set(st.isin_map()) | {t.symbol for t in st.trades()} | {r.get("symbol") for r in st.live().values()}
     known |= {str(x).upper() for x in (j.get_meta("watchlist") or [])}
+    from . import core as core_
+    known |= set(core_.core_list(st, j))                                   # v0.10.0: core stocks are known
     for table in ("filings", "calendar"):
         known |= {r[0] for r in j.db.execute(f"SELECT DISTINCT symbol FROM {table} WHERE symbol IS NOT NULL")}
     known |= {str(x).split("-")[0] for x in known if x}

@@ -32,6 +32,8 @@ class Settings:
     sector_enabled: bool = False        # daily NSE index closes with the stop check; sector lines
     thesis_enabled: bool = False        # the thesis check (weekly in the synthesis, after each new result, on request)
     synthesis_enabled: bool = False     # the weekly synthesis (holdings and watchlist)
+    # v0.10.0: core stocks (your portfolio outside Zerodha): research and analysis, no positions or stops
+    core_enabled: bool = False          # core stocks in filings, AI analyses, synthesis, thesis check (marked 🏛)
     # Stage 6A numbers (decision register 6A): change from the Mac with `settings --set name=value`
     dedupe_minutes: int = 2             # the same message text within this many minutes is stored once
     reason_max_words: int = 100         # a longer reason is refused (you are asked to shorten it)

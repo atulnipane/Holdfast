@@ -336,6 +336,13 @@ def add_reason(store, journal: Journal, symbol: str, text: str, side: str = "buy
         return {"ok": False, "message": bad}
     ts = trades_for(store, symbol)
     if not ts:
+        from . import core as core_
+        if side == "buy" and core_.is_core(store, journal, symbol):          # v0.10.0: a core stock has no orders here
+            sym = symbol.strip().upper()
+            j = journal.add_decision(sym, text, kind="buy")
+            return {"ok": True, "id": j, "kind": "buy",
+                    "message": f"🏛 Saved your reason for {esc(sym)} (core stock: kept for the stock, not for an order). "
+                               f"The thesis check reads it from now on."}
         return {"ok": False, "message": f"I have no trades for {esc(symbol.upper())}, so there is nothing to attach a reason to. Check the symbol."}
     same = [o for o in with_refs(journal, orders(ts)) if o["side"] == side]
     if not same:
