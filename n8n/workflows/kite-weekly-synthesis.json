@@ -1,0 +1,716 @@
+{
+  "name": "Kite – Weekly Synthesis",
+  "nodes": [
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "64db15f7-4d53-43d5-9589-bc5de504cbc7",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        224,
+        192
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "e5a4da89-21ba-4059-9dd2-10f3263688a3",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "213a5311-8b1f-4c2d-a760-3eec67ce6e52",
+      "name": "Get Stock List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        672,
+        192
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// v0.8: the Saturday run: holdings and watchlist from Stock Names, with each stock's sector_index (decisions V8-3, V8-F1)\nconst rows = $input.all().map(i => i.json).filter(r => String(r.symbol ?? '').trim());\nconst stocks = rows.map(r => ({ symbol: String(r.symbol).trim().toUpperCase(), status: String(r.status ?? '').trim().toLowerCase(),\n                               stock_type: String(r.stock_type ?? '').trim().toLowerCase() }));   // v0.10.0: core rows\nconst sectors = {};\nfor (const r of rows) {\n  const s = String(r.sector_index ?? '').trim();\n  if (s) sectors[String(r.symbol).trim().toUpperCase()] = s;\n}\nconst now = $now.setZone('Asia/Kolkata');\nreturn [{ json: { stocks, symbols: [], weeks: 1, sectors, chat_id: String($('Parse Config').first().json.config.chat_id ?? ''),\n                  firstSaturday: now.day <= 7 } }];"
+      },
+      "id": "28d81882-7f26-4ef2-84ae-be0cececcca5",
+      "name": "Build Saturday Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "d65d867f-4266-4ca6-83f2-9f79d15881a1",
+      "name": "When Called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// v0.8: /synth STOCK [weeks] from Telegram (decision V8-F3)\nconst i = $input.first().json;\nconst symbols = (Array.isArray(i.symbols) ? i.symbols : [i.symbol]).map(s => String(s ?? '').trim().toUpperCase()).filter(Boolean);\nconst weeks = Math.max(1, Math.min(parseInt(i.weeks, 10) || 1, 8));\nreturn [{ json: { stocks: [], symbols, weeks, sectors: {}, chat_id: String(i.chatId ?? ''), fresh: true, firstSaturday: false } }];\n"
+      },
+      "id": "65d57223-776a-4091-a435-4ed710eaad1d",
+      "name": "Build Manual Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/synthesis/prepare",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ stocks: $json.stocks, symbols: $json.symbols, weeks: $json.weeks, sectors: $json.sectors, chat_id: $json.chat_id }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Prepare",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1104,
+        288
+      ],
+      "id": "cf2e25d7-37c3-459b-bfd6-beb794a388f0"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4af17fff-164f-4514-a14b-7d8d02192a6a",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a3fdd32c-3553-4105-a284-11f83e988813",
+      "name": "Synthesis On?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1328,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "868a02f5-f590-4856-b02a-6edf6f8513fc",
+              "leftValue": "={{ ($json.search || []).length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "36ad7e35-1f66-4d34-95bb-51b0ba6a48ae",
+      "name": "Need News?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1552,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// v0.8: only stocks with too few archived articles this week get a fresh news search (decision V8-2); archive only, no message\nconst p = $('Prepare').first().json;\nreturn [{ json: { mode: 'digest', style: 'archive', chatId: p.chat_id, stocks: p.search.map(s => ({ symbol: s })) } }];\n"
+      },
+      "id": "a77b2611-9567-42ad-9b49-dea540e2fbb3",
+      "name": "News Search Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BxAuByowr7zRcdM9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BxAuByowr7zRcdM9",
+          "cachedResultName": "Kite – Stock Research"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "83b2a20c-d348-4097-a450-59e153c004d5",
+      "name": "Search News",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1984,
+        144
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/synthesis/run",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ symbols: $('Prepare').first().json.symbols, weeks: $('Prepare').first().json.ends.length, end: $('Prepare').first().json.ends.slice(-1)[0], chat_id: $('Prepare').first().json.chat_id, fresh: !!$('Prepare').first().json.fresh }) }}",
+        "options": {
+          "timeout": 1200000
+        }
+      },
+      "name": "Run Synthesis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2208,
+        288
+      ],
+      "id": "3f8a5c0e-53b4-4645-b22a-c7f6296d7aea",
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One Telegram message per item; a failure is reported, never silent\nconst r = $input.first().json;\nconst chatId = $('Prepare').first().json.chat_id;\nif (r.ok !== true) {\n  const why = r.error ? (r.error.message || r.error.description || 'no answer') : (r.message || r.reason || 'unknown');\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  return [{ json: { chatId, text: `⚠️ <b>Weekly synthesis failed</b>: ${esc(String(why).slice(0, 300))}. On the Mac: ai-status, ai-calls` } }];\n}\nreturn (r.messages || []).map(text => ({ json: { chatId, text } }));\n"
+      },
+      "id": "b9e512f0-ce2a-41b1-b6c3-52562ccbc9a3",
+      "name": "Split Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2432,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "2c97b439-4729-4d63-9c74-8631ec20fb4e",
+      "name": "Send Synthesis",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        288
+      ],
+      "webhookId": "1883693a-4a29-5bc6-ba57-2f38546227c3",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c633e756-3373-444e-99ad-35ca4916864b",
+              "leftValue": "={{ $json.firstSaturday === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "387e4eef-164e-43be-baa2-fe9ecc39e035",
+      "name": "First Saturday?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/command",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '/card' }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "name": "Get Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1328,
+        32
+      ],
+      "id": "c7f10462-b9ee-49ad-87b1-a43a7b060e42"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "90779ac6-af4d-4e30-a8db-d7224460b828",
+              "leftValue": "={{ $json.ok === true && !String($json.message || '').includes('switched off') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6d90d8e2-02fc-4159-84d0-9dd033908642",
+      "name": "Card On?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1552,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Build Saturday Request').first().json.chat_id }}",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "935552f9-3a04-4bcb-9382-765ebfae34fc",
+      "name": "Send Card",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        0
+      ],
+      "webhookId": "428238a4-46e8-5189-89a7-8a7a431c0ff3",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// /synth while the synthesis is switched off: say so (the Saturday run stays silent)\nlet chatId = '';\ntry { chatId = $('Build Manual Request').first().json.chat_id; } catch (e) { return []; }\nreturn [{ json: { chatId, text: '⚠️ The weekly synthesis is switched off. On the Mac: <code>settings --synthesis-enabled on</code> (analysis must be on too).' } }];\n"
+      },
+      "id": "d863f518-b6ba-4155-8f1e-6f003df5d849",
+      "name": "Off Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 14 * * 6"
+            }
+          ]
+        }
+      },
+      "id": "5816fd7f-6bd3-45b9-947e-4b6ae14bcf76",
+      "name": "Saturday 14:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        192
+      ]
+    }
+  ],
+  "connections": {
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Get Stock List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List": {
+      "main": [
+        [
+          {
+            "node": "Build Saturday Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Saturday Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "First Saturday?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Called": {
+      "main": [
+        [
+          {
+            "node": "Build Manual Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Manual Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Synthesis On?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synthesis On?": {
+      "main": [
+        [
+          {
+            "node": "Need News?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Off Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need News?": {
+      "main": [
+        [
+          {
+            "node": "News Search Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "News Search Input": {
+      "main": [
+        [
+          {
+            "node": "Search News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search News": {
+      "main": [
+        [
+          {
+            "node": "Run Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Synthesis": {
+      "main": [
+        [
+          {
+            "node": "Split Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Messages": {
+      "main": [
+        [
+          {
+            "node": "Send Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First Saturday?": {
+      "main": [
+        [
+          {
+            "node": "Get Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Card": {
+      "main": [
+        [
+          {
+            "node": "Card On?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Card On?": {
+      "main": [
+        [
+          {
+            "node": "Send Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Off Message": {
+      "main": [
+        [
+          {
+            "node": "Send Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saturday 14:00": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

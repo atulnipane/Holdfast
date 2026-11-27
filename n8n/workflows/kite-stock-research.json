@@ -1,0 +1,457 @@
+{
+  "name": "Kite – Stock Research",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "8e3bbb30-c4e6-43e2-926c-95bd52e0e0a4",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the caller's input into one item per stock, with a mode-specific Tavily search\n// Accepts either one item per stock, or one item like { mode, style, chatId, stocks: [...] }\nconst flat = [];\nfor (const it of $input.all().map(i => i.json)) {\n  if (Array.isArray(it.stocks)) {\n    for (const s of it.stocks) flat.push({ ...s, mode: it.mode, style: it.style, chatId: it.chatId, footer: it.footer });\n  } else {\n    flat.push(it);\n  }\n}\n\nreturn flat.filter(s => String(s.symbol ?? '').trim()).map(s => {\n  const mode = s.mode === 'digest' ? 'digest' : 'fall';\n  const rawName = String(s.name ?? '').trim();\n  const name = /^(loading|#n\\/a)/i.test(rawName) ? '' : rawName;   // ignore unfinished GOOGLEFINANCE values\n  const subject = name || `${String(s.symbol).trim()} NSE`;\n  const query = mode === 'fall' ? `${subject} share price fall today` : `${subject} stock news`;\n  return { json: {\n    ...s,\n    symbol: String(s.symbol).trim(),\n    name,\n    mode,\n    style: s.style || (mode === 'digest' ? 'holdings' : 'fall'),\n    tavilyBody: {\n      query,\n      topic: 'news',\n      time_range: mode === 'fall' ? 'week' : 'month',   // digest keeps only the last 14 days later\n      search_depth: 'advanced',\n      max_results: mode === 'fall' ? 5 : 8,\n      include_raw_content: 'text'\n    }\n  } };\n});"
+      },
+      "id": "3f57804a-2f1c-4d63-9c86-b454e253a929",
+      "name": "Expand Stocks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.tavilyBody) }}",
+        "options": {}
+      },
+      "id": "c99a3400-e0b3-4b5c-ad98-6157cbded086",
+      "name": "Tavily Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Tavily"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Matches Tavily results to stocks, filters/trims articles and builds the AI prompt\nconst stocks = $('Expand Stocks').all();\nconst now = Date.now();\nconst DAY = 24 * 60 * 60 * 1000;\nconst trimWords = (s, n) => {\n  const w = String(s ?? '').replace(/\\s+/g, ' ').trim().split(' ').filter(Boolean);\n  return w.length > n ? w.slice(0, n).join(' ') + ' …' : w.join(' ');\n};\nconst dateLabel = d => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });\nconst fmtPct = v => {\n  const n = parseFloat(String(v ?? '').replace(/[%,\\s]/g, ''));\n  return isNaN(n) ? null : (n > 0 ? '+' : '') + n.toFixed(1) + '%';\n};\n\nreturn $input.all().map((it, idx) => {\n  const s = stocks[idx].json;\n  const digest = s.mode === 'digest';\n  const results = Array.isArray(it.json.results) ? it.json.results : [];\n\n  const sources = [];\n  for (const r of results) {\n    if (!r.url) continue;\n    const d = r.published_date ? new Date(r.published_date) : null;\n    const dated = d && !isNaN(d.getTime());\n    if (digest && dated && now - d.getTime() > 14 * DAY) continue;  // digest: last 14 days only\n    const text = trimWords(r.raw_content || r.content, digest ? 350 : 500);\n    if (!text) continue;\n    sources.push({ title: String(r.title || r.url).trim(), url: r.url, date: dated ? dateLabel(d) : '', text });\n    if (sources.length >= (digest ? 6 : 5)) break;\n  }\n\n  const articles = sources.length\n    ? sources.map((a, n) => `[${n + 1}] ${a.title} (${a.date || 'no date'})\\n${a.text}`).join('\\n\\n')\n    : 'NO ARTICLES FOUND';\n  const label = `${s.symbol}${s.name ? ' (' + s.name + ')' : ''}`;\n  const sourcesRule = 'On the very last line, write SOURCES: followed by the numbers of the articles you actually used, for example SOURCES: 1,3. If you used none, write SOURCES: none.';\n\n  let prompt;\n  if (!digest) {\n    prompt = [\n      `Stock: ${label}`,\n      `Move: ${s.day_change_pct}% ${s.section === 'position' ? 'since entry today' : 'today'}`,\n      '', 'Recent news articles (numbered):', articles, '',\n      'Using ONLY these articles, write a combined 3-5 line explanation of what most likely caused this fall. Prefer the most recent articles and ignore any that are not about this company or this move. Say if it looks like a broader market or sector decline rather than company-specific news. If none of the articles explain the move, write exactly: \"No clear news found for this move.\" Do not give buy or sell advice. Plain text only, no markdown, no article numbers in the text.',\n      '', sourcesRule\n    ].join('\\n');\n  } else {\n    const perf = [['1W', s.week_pct], ['1M', s.month_pct]].map(([k, v]) => fmtPct(v) ? `${k} ${fmtPct(v)}` : '').filter(Boolean).join(', ');\n    prompt = [\n      `Stock: ${label}`,\n      perf ? `Recent price performance: ${perf}` : '',\n      '', 'News articles from the last 2 weeks (numbered):', articles, '',\n      'Using ONLY these articles, write a 3-5 line summary of the most important recent developments for this stock. Cover company news first (results, orders, deals, management, regulatory), then any sector or market context that affects it. Mention dates where they matter. Ignore articles that are not about this company, its sector, or its market. If nothing relevant was found, write exactly: \"No significant news in the last 2 weeks.\" Do not give buy or sell advice. Plain text only, no markdown, no article numbers in the text.',\n      '', sourcesRule\n    ].filter(l => l !== '').join('\\n').replace('(numbered):\\n', '(numbered):\\n');\n  }\n\n  return { json: { ...s, sources: sources.map(({ text, ...rest }) => rest), prompt } };\n});"
+      },
+      "id": "baa00023-1c93-4270-b44a-20f636f3ebaa",
+      "name": "Prepare Articles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the Telegram messages: one per stock (fall) or a combined digest (holdings / watchlist / single)\nconst prepared = $('Prepare Articles').all();\n// v0.8: archive-only runs (the weekly synthesis news search) archive their articles but send no message\nif (prepared.length && prepared.every(p => p.json.style === 'archive')) return [];\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst attr = s => esc(s).replace(/\"/g, '&quot;');\nconst num = v => { const n = parseFloat(String(v ?? '').replace(/[₹%,\\s]/g, '')); return isNaN(n) ? null : n; };\nconst pct1 = v => { const n = num(v); return n === null ? '–' : (n > 0 ? '+' : '') + n.toFixed(1); };\nconst pct = v => { const n = num(v); return n === null ? '–' : (n > 0 ? '+' : '') + n.toFixed(1) + '%'; };\nconst pad = (s, w, right) => { s = String(s); if (s.length > w) s = s.slice(0, w); return right ? s.padStart(w) : s.padEnd(w); };\nconst stamp = $now.toFormat('d LLL yyyy');\n\n// Read each AI reply: summary text + which sources it used\nconst stocks = $input.all().map((it, idx) => {\n  const s = prepared[idx].json;\n  const aiFailed = typeof it.json.text !== 'string';\n  let summary = aiFailed ? '' : it.json.text.trim();\n  let used = null;\n  const m = summary.match(/SOURCES:\\s*([^\\n]*)\\s*$/i);\n  if (m) { summary = summary.slice(0, m.index).trim(); used = (m[1].match(/\\d+/g) || []).map(Number); }\n\n  const all = (s.sources || []).map((src, n) => ({ ...src, n: n + 1 }));\n  let list = all, heading = '<i>Sources used:</i>';\n  if (aiFailed) {\n    summary = all.length ? '⚠️ AI summary unavailable right now. Articles found:' : '⚠️ AI summary unavailable right now.';\n    heading = '';\n  } else if (used && used.length) {\n    const picked = all.filter(x => used.includes(x.n));\n    if (picked.length) list = picked;\n  } else if (used) {\n    heading = s.mode === 'digest' ? '<i>Articles checked:</i>' : '<i>Articles checked (none clearly explained the move):</i>';\n  }\n  if (!summary) summary = s.mode === 'digest' ? 'No significant news in the last 2 weeks.' : 'No clear news found for this move.';\n  const links = list.map((x, k) => `${k + 1}. <a href=\"${attr(x.url)}\">${esc(x.title)}</a> · ${x.date ? esc(x.date) : '<i>no date</i>'}`);\n  return { ...s, summary, heading, links, model: typeof it.json.model === 'string' ? it.json.model : '' };\n});\nif (!stocks.length) return [];\n\nconst first = stocks[0];\nconst chatId = first.chatId;\n\n// ---------- Fall mode: one message per stock (EOD research) ----------\nif (first.mode !== 'digest') {\n  return stocks.map(s => {\n    const lines = [\n      `🔎 <b>${esc(s.symbol)}</b>${s.name ? ' (' + esc(s.name) + ')' : ''}: ${s.day_change_pct}% ${s.section === 'position' ? 'since entry' : 'today'}`,\n      '', esc(s.summary)\n    ];\n    if (s.links.length) { lines.push(''); if (s.heading) lines.push(s.heading); lines.push(...s.links); }\n    else lines.push('', 'No recent news articles found.');\n    if (s.model) lines.push('', `<i>via ${esc(s.model)}</i>`);\n    return { json: { chatId: s.chatId, text: lines.join('\\n') } };\n  });\n}\n\n// ---------- Digest mode ----------\n// One digest per style (holdings / core / watchlist / single), in the order they arrive,\n// so a single call can safely produce several separate digests.\nconst groups = [];\nfor (const s of stocks) {\n  let g = groups.find(x => x.style === s.style);\n  if (!g) { g = { style: s.style, stocks: [] }; groups.push(g); }\n  g.stocks.push(s);\n}\n\nconst LIMIT = 3800;\nconst output = [];\n\n// One stock card: title, performance line, 52-week-high line, then news\n// fields: which performance values to show; collapsed: news in a tap-to-expand block\nconst card = (s, fields, collapsed) => {\n  const price = num(s.price);\n  const labels = { day: ['Day', s.day_pct], week: ['1W', s.week_pct], month: ['1M', s.month_pct] };\n  const perf = [price !== null ? `₹${price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '',\n    ...fields.map(f => num(labels[f][1]) !== null ? `${labels[f][0]} ${pct(labels[f][1])}` : '')].filter(Boolean).join(' · ');\n  const fromHigh = num(s.from_high_pct);\n  const b = [`▸ <b>${esc(s.symbol)}</b>${s.name ? ' · ' + esc(s.name) : ''}`];\n  if (perf) b.push(perf);\n  if (fromHigh !== null) b.push(fromHigh < 0 ? `📍 ${Math.abs(fromHigh).toFixed(1)}% below 52-week high` : '📍 at its 52-week high');\n  const news = [esc(s.summary)];\n  if (s.links.length) { news.push(''); if (s.heading) news.push(s.heading); news.push(...s.links); }\n  b.push(collapsed ? `<blockquote expandable>${news.join('\\n')}</blockquote>` : news.join('\\n'));\n  return b.join('\\n');\n};\n\nfor (const g of groups) {\n  const style = g.style;\n  const list = g.stocks;\n  const blocks = [];\n  let header;\n\n  if (style === 'holdings') {\n    // Table at the top (returns + your P&L), then collapsible cards (price, day, 52-week high)\n    header = `💼 <b>HOLDINGS DIGEST</b> · ${stamp}\\n<i>Last 14 days</i>`;\n    const head = pad('STOCK', 10) + pad('1W%', 7, true) + pad('1M%', 7, true) + pad('ALL%', 8, true);\n    const rows = list.map(s => pad(s.symbol, 10) + pad(pct1(s.week_pct), 7, true) + pad(pct1(s.month_pct), 7, true) + pad(pct1(s.overall_pnl_pct), 8, true));\n    blocks.push(`<pre>${esc([head, '-'.repeat(32), ...rows].join('\\n'))}</pre>`);\n    for (const s of list) blocks.push(card(s, ['day'], true));\n  } else if (style === 'core') {\n    // v0.10.0: your core portfolio (outside Zerodha): no P&L table, full performance line, collapsible news\n    header = `🏛 <b>CORE DIGEST</b> · ${stamp}\\n<i>Last 14 days</i>`;\n    for (const s of list) blocks.push(card(s, ['day', 'week', 'month'], true));\n  } else if (style === 'single') {\n    // One stock via /news SYMBOL: full performance line, news shown open\n    header = `📰 <b>STOCK NEWS</b> · ${stamp}\\n<i>Last 14 days</i>`;\n    for (const s of list) blocks.push(card(s, ['day', 'week', 'month'], false));\n  } else {\n    // Watchlist: no table, full performance line on each card, collapsible news\n    header = `👀 <b>WATCHLIST DIGEST</b> · ${stamp}\\n<i>Last 14 days</i>`;\n    for (const s of list) blocks.push(card(s, ['day', 'week', 'month'], true));\n  }\n  if (list[0].footer) blocks.push(`<i>${esc(list[0].footer)}</i>`);\n  // Which models wrote the summaries, e.g. \"Summaries by groq/model-a (4), gemini/model-b (1)\"\n  const counts = {};\n  for (const s of list) if (s.model) counts[s.model] = (counts[s.model] || 0) + 1;\n  const credit = Object.entries(counts).map(([m, n]) => `${m} (${n})`).join(', ');\n  if (credit) blocks.push(`<i>Summaries by ${esc(credit)}</i>`);\n\n  // Split into Telegram-sized parts, only between blocks\n  const parts = [];\n  let cur = [];\n  for (const b of blocks) {\n    if (cur.length && [header, ...cur, b].join('\\n\\n').length > LIMIT) { parts.push(cur); cur = []; }\n    cur.push(b);\n  }\n  if (cur.length) parts.push(cur);\n  parts.forEach((p, i) => {\n    const h = parts.length > 1 ? `${header} · <i>part ${i + 1}/${parts.length}</i>` : header;\n    output.push({ json: { chatId: list[0].chatId || chatId, text: [h, ...p].join('\\n\\n') } });\n  });\n}\nreturn output;"
+      },
+      "id": "845a6f24-bf32-4cd5-93cf-237c9deba370",
+      "name": "Build Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "7a24991a-0edf-49f7-9838-c45e08e914bd",
+      "name": "Send Messages",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1600,
+        0
+      ],
+      "webhookId": "b07d98c1-a3bd-5bce-a232-939769c1e99c",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 388212302,
+          "mode": "list",
+          "cachedResultName": "LLM Chain",
+          "cachedResultUrl": ""
+        },
+        "filtersUI": {
+          "values": []
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        896,
+        0
+      ],
+      "id": "0a2d92a0-79fb-429f-ab53-44a78c862f98",
+      "name": "Get LLM Chain",
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// LLM Router: tries each model from the \"LLM Chain\" sheet, in order, until one answers.\n// Keys come from .env: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY, CEREBRAS_API_KEY\nconst ENDPOINTS = {\n  groq:       { url: 'https://api.groq.com/openai/v1/chat/completions', key: 'GROQ_API_KEY' },\n  gemini:     { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: 'GEMINI_API_KEY' },\n  openrouter: { url: 'https://openrouter.ai/api/v1/chat/completions', key: 'OPENROUTER_API_KEY' },\n  mistral:    { url: 'https://api.mistral.ai/v1/chat/completions', key: 'MISTRAL_API_KEY' },\n  cerebras:   { url: 'https://api.cerebras.ai/v1/chat/completions', key: 'CEREBRAS_API_KEY' }\n};\n\n// The chain: enabled rows, sorted by \"order\", only providers that have a key in .env\nconst chain = $('Get LLM Chain').all().map(i => i.json)\n  .filter(r => String(r.provider ?? '').trim() && String(r.model ?? '').trim())\n  .filter(r => !/^(no|false|0)$/i.test(String(r.enabled ?? 'yes').trim()))\n  .sort((a, b) => {\n  const ord = r => { const n = parseFloat(r.order); return Number.isFinite(n) ? n : 999; };\n  return ord(a) - ord(b);\n  })\n  .map(r => {\n    // Optional per-model settings from the \"options\" column, e.g. {\"reasoning_effort\":\"low\"}\n    let options = {};\n    try { options = String(r.options ?? '').trim() ? JSON.parse(String(r.options)) : {}; } catch (e) { options = {}; }\n    return { provider: String(r.provider).trim().toLowerCase(), model: String(r.model).trim(),\n             maxTokens: parseInt(r.max_tokens, 10) || 1500, options };\n  })\n  .filter(m => ENDPOINTS[m.provider] && $env[ENDPOINTS[m.provider].key]);\n\n// Daily quota, bad key or wrong model name: skip that model for the rest of this run\nconst isQuota = msg => /quota|per day|per-day|daily|tokens per day|requests per day|\\bTPD\\b|\\bRPD\\b|exceeded your current|insufficient|credits/i.test(msg);\nconst exhausted = new Set();\n\nconst results = [];\nfor (const item of $('Prepare Articles').all()) {\n  const prompt = item.json.prompt;\n  let answer = null, used = null;\n  const tried = [];\n\n  for (const m of chain) {\n    const id = `${m.provider}/${m.model}`;\n    if (exhausted.has(id)) continue;\n    try {\n      const res = await this.helpers.httpRequest({\n        method: 'POST',\n        url: ENDPOINTS[m.provider].url,\n        headers: { Authorization: `Bearer ${$env[ENDPOINTS[m.provider].key]}`, 'Content-Type': 'application/json' },\n        body: { model: m.model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: m.maxTokens, ...m.options },\n        json: true,\n        timeout: 45000\n      });\n      // Some reasoning models put their thinking in <think>…</think>; keep only the answer\n      const text = String(res?.choices?.[0]?.message?.content ?? '').replace(/<think>[\\s\\S]*?<\\/think>/gi, '');\n      if (text.trim()) { answer = text.trim(); used = id; break; }\n      tried.push(`${id}: empty reply`);\n    } catch (e) {\n      const status = String(e?.httpCode || e?.response?.status || e?.statusCode || '');\n      const msg = String(e?.description || e?.message || e).slice(0, 200);\n      tried.push(`${id}: ${status} ${msg}`.trim());\n      if (['401', '403', '404'].includes(status) || isQuota(msg)) exhausted.add(id);  // bad key, wrong model name, or daily quota\n      // anything else (per-minute 429, timeout, 5xx): try the next model, keep this one for later stocks\n    }\n  }\n\n  results.push({ json: answer\n    ? { text: answer, model: used, tried }\n    : { error: chain.length ? 'All models failed' : 'No usable models: check the LLM Chain tab and API keys', tried } });\n}\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "74ff17b9-d9c2-4658-bfd5-1bb1ea5570d7",
+      "name": "LLM Router"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Messages').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'stock_research', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "6b67865e-fddf-4f2c-a600-64e40ee68806",
+      "name": "Log Messages Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BxAuByowr7zRcdM9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BxAuByowr7zRcdM9",
+          "cachedResultName": "Kite – Stock Research"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2064,
+        0
+      ],
+      "id": "991edfca-04c9-4e94-bbed-074d9f9787b0",
+      "name": "Log Messages"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every article this run used goes to the engine's archive; the engine downloads each one in full (decisions 6A-7, 6A-8)\nconst prepared = $('Prepare Articles').all();\nconst rows = [];\n$input.all().forEach((it, idx) => {\n  const s = prepared[idx]?.json || {};\n  const summary = typeof it.json.text === 'string' ? it.json.text.replace(/SOURCES:[^\\n]*\\s*$/i, '').trim() : '';\n  for (const src of (s.sources || [])) {\n    let site = '';\n    try { site = new URL(src.url).hostname.replace(/^www\\./, ''); } catch (e) { site = ''; }\n    rows.push({ symbol: s.symbol, url: src.url, title: src.title, site, summary,\n                model: typeof it.json.model === 'string' ? it.json.model : '', mode: s.style || s.mode || '', run_id: String($execution.id) });\n  }\n});\nreturn [{ json: { articles: rows } }];\n"
+      },
+      "id": "5cd158c7-44f9-4b2d-a8c0-b7299c9d6388",
+      "name": "Build Archive",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/journal/articles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Archive Articles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1616,
+        240
+      ],
+      "id": "c7e96dfe-4e0e-4f46-91b7-94158f05ee79",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "29d1e68c-6f5e-4222-83a2-9ea4e2e1832d",
+              "leftValue": "={{ $json.ok !== true && $json.reason !== 'disabled' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "50a51e84-3c9e-457e-a167-fdabd6ff6fd1",
+      "name": "Archive Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1888,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Build Messages').first().json.chatId }}",
+        "text": "={{ '⚠️ <b>Article archive failed</b> (' + $now.setZone('Asia/Kolkata').toFormat('d LLL HH:mm') + '): ' + ($json.saved_for_replay ? 'the engine kept the articles and brings them back at the next stop check.' : 'the articles from this research run were not archived (the research message itself was sent).') + '\\nError: ' + String(($json.error && ($json.error.message || $json.error)) || $json.message || 'unknown').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 300) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "46924ba6-1500-468c-8812-018cc37d9193",
+      "name": "Warn Archive Failed",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2128,
+        208
+      ],
+      "webhookId": "b221f387-ec04-5990-8cfe-b1e8d035baad",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Expand Stocks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Stocks": {
+      "main": [
+        [
+          {
+            "node": "Tavily Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tavily Search": {
+      "main": [
+        [
+          {
+            "node": "Prepare Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Articles": {
+      "main": [
+        [
+          {
+            "node": "Get LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Messages": {
+      "main": [
+        [
+          {
+            "node": "Send Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "LLM Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Router": {
+      "main": [
+        [
+          {
+            "node": "Build Messages",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Archive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Messages Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Archive": {
+      "main": [
+        [
+          {
+            "node": "Archive Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Messages": {
+      "main": [
+        [
+          {
+            "node": "Log Messages Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archive Failed?": {
+      "main": [
+        [
+          {
+            "node": "Warn Archive Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archive Articles": {
+      "main": [
+        [
+          {
+            "node": "Archive Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

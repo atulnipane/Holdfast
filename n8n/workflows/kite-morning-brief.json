@@ -1,0 +1,224 @@
+{
+  "name": "Kite – Morning Brief",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "50 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "7ecbd6b9-6c3e-464c-8afc-1d9c8bd5c889",
+      "name": "Weekdays 8:50",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "3f723e99-486d-4aad-8f83-07c53d28c230",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        240,
+        32
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "19720db7-544b-4b57-a54e-be9bfde6cba9",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/brief",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ watchlist: [] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Get Brief",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        32
+      ],
+      "id": "54cce1f2-2e4d-42bb-9309-58126f2c14fb"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3d52c10a-2225-4fa3-87c3-f870d9ba2b5e",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3a5f5850-99ec-4a31-8c24-8dc544284b15",
+      "name": "Brief Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Config').first().json.config.chat_id }}",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "771e5265-72a6-42f3-a9eb-bc1bf111bbbc",
+      "name": "Send Brief",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        0
+      ],
+      "webhookId": "48481be7-65c6-56c1-b633-fffd336a0c3b",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekdays 8:50": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Get Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Brief": {
+      "main": [
+        [
+          {
+            "node": "Brief Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brief Ready?": {
+      "main": [
+        [
+          {
+            "node": "Send Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

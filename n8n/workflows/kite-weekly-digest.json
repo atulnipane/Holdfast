@@ -1,0 +1,370 @@
+{
+  "name": "Kite – Weekly Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 6"
+            }
+          ]
+        }
+      },
+      "id": "9c27f21e-b3b2-49ce-a316-d08c3c129e6b",
+      "name": "Saturday 9 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "143d7a21-30d7-42c0-95ff-ed332e14b219",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        224,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "deec0e1f-dbc6-4e63-8f49-ad3cda9a295e",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "2154e911-55f0-4375-ac16-fab1d4aae142",
+      "name": "Get Stock List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1166415377,
+          "mode": "list",
+          "cachedResultName": "EOD Log",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "ea775f05-e498-4609-8734-84bc2abb06a9",
+      "name": "Get EOD Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        880,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the weekly digest requests: holdings first, then core (v0.10.0), then watchlist\nconst cfg = $('Parse Config').first().json.config;\nconst norm = v => String(v ?? '').trim();\nconst num = v => { const n = parseFloat(String(v ?? '').replace(/[₹%,\\s]/g, '')); return isNaN(n) ? null : n; };\nconst rows = $('Get Stock List').all().map(i => i.json).filter(x => norm(x.symbol));\nconst statusOf = x => norm(x.status).toLowerCase();\nconst isCore = x => statusOf(x) === 'core' || norm(x.stock_type).toLowerCase() === 'core';   // v0.10.0\nconst cleanName = n => (/^(loading|#n\\/a)/i.test(norm(n)) ? '' : norm(n));\nconst perf = x => ({\n  symbol: norm(x.symbol), name: cleanName(x.name), price: x.price, day_pct: x.day_pct,\n  week_pct: x.week_pct, month_pct: x.month_pct, from_high_pct: x.from_high_pct\n});\n\n// Latest ALL% per stock from the EOD Log (no Kite login needed on Saturdays)\nconst normDate = v => {\n  const s = norm(v);\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  const m = s.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);\n  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';\n};\nconst latest = {};\nfor (const l of $('Get EOD Log').all().map(i => i.json)) {\n  const d = normDate(l.date), s = norm(l.symbol);\n  if (!d || !s || norm(l.section) !== 'holding') continue;\n  if (!latest[s] || d >= latest[s].d) latest[s] = { d, v: l.overall_pnl_pct };\n}\n\nconst held = rows.filter(x => ['held', ''].includes(statusOf(x)) && !isCore(x))\n  .map(x => ({ ...perf(x), overall_pnl_pct: latest[norm(x.symbol)]?.v ?? '' }));\nconst core = rows.filter(isCore).map(perf);\nconst watch = rows.filter(x => statusOf(x) === 'watch' && !isCore(x))\n  .map(perf)\n  .sort((a, b) => (num(a.from_high_pct) ?? 0) - (num(b.from_high_pct) ?? 0)); // deepest pullback first\n\nconst out = [];\nif (held.length) out.push({ json: { mode: 'digest', style: 'holdings', chatId: cfg.chat_id, stocks: held } });\nif (core.length) out.push({ json: { mode: 'digest', style: 'core', chatId: cfg.chat_id, stocks: core } });\nif (watch.length) out.push({ json: { mode: 'digest', style: 'watchlist', chatId: cfg.chat_id, stocks: watch } });\nreturn out;"
+      },
+      "id": "38f7a2b4-33fe-4271-8d09-87d0bec05d6d",
+      "name": "Build Digest Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BxAuByowr7zRcdM9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BxAuByowr7zRcdM9",
+          "cachedResultName": "Kite – Stock Research"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "18ca6f4e-22f9-4926-852c-60c5b049faad",
+      "name": "Run Weekly Research",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1328,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://risk-engine:8000/digest/filings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Get Filings Opening",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        -240
+      ],
+      "id": "fa1a9a87-f420-42ef-878e-7b56d5487d9b"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0468e4e4-7592-4c6b-816c-997e4e280a46",
+              "leftValue": "={{ $json.ok === true && !!$json.message }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2914ce0d-7421-4999-a624-f476807b458a",
+      "name": "Has Opening?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Config').first().json.config.chat_id }}",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "310c8c79-2172-4445-b799-2afc28b080f9",
+      "name": "Send Filings Opening",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        -272
+      ],
+      "webhookId": "dcf220a5-6a21-5d99-8b9c-bde133aa9c23",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Saturday 9 AM": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Get Stock List",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Filings Opening",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List": {
+      "main": [
+        [
+          {
+            "node": "Get EOD Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get EOD Log": {
+      "main": [
+        [
+          {
+            "node": "Build Digest Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest Requests": {
+      "main": [
+        [
+          {
+            "node": "Run Weekly Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Filings Opening": {
+      "main": [
+        [
+          {
+            "node": "Has Opening?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Opening?": {
+      "main": [
+        [
+          {
+            "node": "Send Filings Opening",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

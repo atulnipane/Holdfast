@@ -1,0 +1,687 @@
+{
+  "name": "Kite – Journal Log",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "a31546d3-8b02-40ed-a6e4-169503b0b30d",
+      "name": "When Called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -240,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/journal/message",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text || '', workflow: $json.workflow || '', kind: $json.kind || null, from_user: !!$json.from_user, sent_at: $json.sent_at || null }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Post to Engine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        96
+      ],
+      "id": "152af1d4-a89d-4be6-83ee-fe5f9db5eb42",
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fynA0V0qMOD2tC8z",
+          "mode": "list",
+          "cachedResultName": "journal_failed",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/fynA0V0qMOD2tC8z"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "keyValue": "waiting"
+            }
+          ]
+        }
+      },
+      "id": "1c1d6d44-8077-4ce6-ada1-927e6c1c1be9",
+      "name": "Get Waiting",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        768,
+        -64
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e70dc4b5-dd76-40da-8789-ca237ded4e42",
+              "leftValue": "={{ !!$json.key }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4429b4b0-1fb4-4c23-8fd9-7cc24ee73ee1",
+      "name": "Any Waiting?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1008,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/journal/message",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Resend Waiting",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1248,
+        -80
+      ],
+      "id": "09640563-7bb1-4344-a9c6-72d110f21fbe",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fynA0V0qMOD2tC8z",
+          "mode": "list",
+          "cachedResultName": "journal_failed",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/fynA0V0qMOD2tC8z"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "key",
+              "keyValue": "={{ $('Get Waiting').item.json.key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "key": "={{ $('Get Waiting').item.json.key }}",
+            "status": "={{ $json.ok === false ? ($json.reason === 'disabled' ? 'capture_off' : 'engine_kept') : 'sent' }}",
+            "sent_at": "={{ $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd HH:mm:ss') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failed_day",
+              "displayName": "failed_day",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failed_at",
+              "displayName": "failed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "warned",
+              "displayName": "warned",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "payload",
+              "displayName": "payload",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error",
+              "displayName": "error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "502f8bba-0489-4550-ac8d-cdd512def610",
+      "name": "Mark Sent",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1488,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep a message that could not be logged, and warn (decisions B2, 6A-D; DF-4, 20 Nov):\n// - the risk engine did not answer after 4 tries: kept here as 'waiting' and resent automatically;\n// - the engine answered but could not store it (ok: false): the engine kept it itself (its failed/ folder,\n//   eng journal-replay), so it is recorded here as 'engine_kept' and NOT resent (no duplicates).\nconst input = $('When Called').first().json;\nconst e = $input.first().json || {};\nconst engineKept = e.ok === false;\nlet raw;\nif (engineKept) {\n  raw = (e.error || 'the engine could not store it')\n      + (e.failure_id ? ` (engine failure ID ${e.failure_id})` : '')\n      + (e.saved_for_replay === false ? ' (the engine could NOT save it for replay)' : '');\n} else {\n  raw = e.error ? (e.error.message || e.error.description || JSON.stringify(e.error)) : (e.message || 'the risk engine did not answer');\n}\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst payload = { text: input.text || '', workflow: input.workflow || '', kind: input.kind || null,\n                  from_user: !!input.from_user, sent_at: input.sent_at || $now.setZone('Asia/Kolkata').toFormat(\"yyyy-MM-dd'T'HH:mm:ss\") };\nreturn [{ json: { key: `${$execution.id}-${Date.now()}`, failed_day: $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd'),\n                  failed_at: $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd HH:mm:ss'),\n                  status: engineKept ? 'engine_kept' : 'waiting', engine_kept: engineKept,\n                  payload: JSON.stringify(payload), error: esc(String(raw).slice(0, 500)), chatId: input.chatId || '' } }];\n"
+      },
+      "id": "371e6ac2-14cb-414f-a9bd-e5a796734915",
+      "name": "Prepare Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fynA0V0qMOD2tC8z",
+          "mode": "list",
+          "cachedResultName": "journal_failed",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/fynA0V0qMOD2tC8z"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "failed_day",
+              "keyValue": "={{ $('Prepare Failure').first().json.failed_day }}"
+            }
+          ]
+        }
+      },
+      "id": "96c07910-1ed5-48a1-93c9-8cc926a031f0",
+      "name": "Get Today Failures",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        912,
+        336
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// At most 3 warnings a day in Telegram (decision 6A-D); every failure is still kept\nconst f = $('Prepare Failure').first().json;\nconst warnedToday = $input.all().map(i => i.json).filter(r => r.key && r.warned === 'yes').length;\nconst warn = warnedToday < 3 && !!f.chatId;\nreturn [{ json: { ...f, warned: warn ? 'yes' : 'no', warn } }];\n"
+      },
+      "id": "967957d1-b768-464c-882a-34ec31a4eb52",
+      "name": "Decide Warning",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "fynA0V0qMOD2tC8z",
+          "mode": "list",
+          "cachedResultName": "journal_failed",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/fynA0V0qMOD2tC8z"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "key",
+              "keyValue": "={{ $json.key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "key": "={{ $json.key }}",
+            "failed_day": "={{ $json.failed_day }}",
+            "failed_at": "={{ $json.failed_at }}",
+            "status": "={{ $json.status }}",
+            "warned": "={{ $json.warned }}",
+            "payload": "={{ $json.payload }}",
+            "error": "={{ $json.error }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failed_day",
+              "displayName": "failed_day",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "failed_at",
+              "displayName": "failed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "warned",
+              "displayName": "warned",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "payload",
+              "displayName": "payload",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "error",
+              "displayName": "error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sent_at",
+              "displayName": "sent_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "316ad902-be59-452d-ae90-cd1c4750bed3",
+      "name": "Save Failure",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1392,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "167af809-5775-4a06-8247-4ed5756d750b",
+              "leftValue": "={{ $('Decide Warning').first().json.warn }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "718a7595-1c98-405d-8d54-e920eb07d107",
+      "name": "Warn?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1632,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Decide Warning').first().json.chatId }}",
+        "text": "={{ $('Decide Warning').first().json.engine_kept ? '⚠️ <b>Message logging failed</b> at ' + $('Decide Warning').first().json.failed_at + ': the risk engine answered but could not store the message. The engine kept it; recover it on the Mac with: eng journal-replay\\nError: ' + $('Decide Warning').first().json.error : '⚠️ <b>Message logging failed</b> at ' + $('Decide Warning').first().json.failed_at + ': the risk engine did not answer after 4 tries. The message is kept in n8n (Data Table journal_failed) and will be resent automatically when the engine answers.\\nError: ' + $('Decide Warning').first().json.error }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "35a2f8b9-6eec-4d22-9561-b5cf2cbb334a",
+      "name": "Warn Logging Failed",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1872,
+        320
+      ],
+      "webhookId": "32ae5cb6-cd9f-53bf-a7f3-d90351c2ba55",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "605b725d-f8fc-4a2e-bb5d-533e66e860f4",
+              "leftValue": "={{ $json.ok === false && $json.reason !== 'disabled' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b8fe0ead-d2f3-41ae-a5f6-27e0249f6305",
+      "name": "Engine Kept It?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        320,
+        16
+      ]
+    }
+  ],
+  "connections": {
+    "When Called": {
+      "main": [
+        [
+          {
+            "node": "Post to Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Engine": {
+      "main": [
+        [
+          {
+            "node": "Engine Kept It?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Waiting": {
+      "main": [
+        [
+          {
+            "node": "Any Waiting?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Waiting?": {
+      "main": [
+        [
+          {
+            "node": "Resend Waiting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend Waiting": {
+      "main": [
+        [
+          {
+            "node": "Mark Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Failure": {
+      "main": [
+        [
+          {
+            "node": "Get Today Failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Today Failures": {
+      "main": [
+        [
+          {
+            "node": "Decide Warning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Warning": {
+      "main": [
+        [
+          {
+            "node": "Save Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Failure": {
+      "main": [
+        [
+          {
+            "node": "Warn?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Warn?": {
+      "main": [
+        [
+          {
+            "node": "Warn Logging Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Kept It?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Waiting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

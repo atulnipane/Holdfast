@@ -1,0 +1,1802 @@
+{
+  "name": "Kite – Telegram Commands",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "df4bdd4b-566d-4eb7-b884-e1d3f1f7f299",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        272
+      ],
+      "webhookId": "14eb5bce-39c3-53bc-ae25-449ffcbfacc7",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "1add03a8-3155-4b0a-a208-e8c5cd333a2e",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        224,
+        272
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "b91493a8-93ee-4267-a378-4c6d37b5decf",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Checks the sender and works out which command was sent\nconst msg = $('Telegram Trigger').first().json.message || {};\nconst cfg = $('Parse Config').first().json.config;\n\n// Only your own chat ID may use this bot\nconst chatId = String(msg.chat?.id ?? '');\nconst authorized = !!cfg.chat_id && chatId === String(cfg.chat_id).trim();\n\n// \"/news@YourBot icicibank\" -> command \"/news\", arg \"ICICIBANK\"\nconst parts = String(msg.text || '').trim().split(/\\s+/);\nconst command = (parts[0] || '').toLowerCase().replace(/@.*$/, '');\nconst arg = (parts[1] || '').toUpperCase().replace(/[^A-Z0-9&\\-]/g, '');\n\nconst loginUrl = `https://kite.zerodha.com/connect/login?v=3&api_key=${$env.KITE_API_KEY}`;\nconst link = `<a href=\"${loginUrl.replace(/&/g, '&amp;')}\">👉 Tap here to log in to Kite</a>`;\n\nconst kiteCommands = ['/portfolio', '/alerts'];\nconst sheetCommands = ['/news', '/watch', '/unwatch', '/watchlist'];\nconst engineCommands = ['/size', '/stop', '/risk', '/review', '/why', '/reason', '/noreason', '/day', '/history', '/alertstats',\n                        '/calendar', '/filings', '/results', '/mgmt', '/reports', '/full', '/card', '/thesis'];   // answered by the risk engine\nconst weeks = Math.max(1, Math.min(parseInt(parts[2], 10) || 1, 8));   // /synth STOCK [weeks], v0.8\n\nlet route = 'reply';\nlet text = '';\nif (engineCommands.includes(command) || /^\\/full_a\\d+$/.test(command)) {   // /full_A12 carries its ID\n  route = 'engine';\n} else if (command === '/synth' && arg) {   // v0.8: news search in n8n, synthesis in the engine (Kite – Weekly Synthesis)\n  route = 'synth';\n} else if (command === '/synth') {\n  text = 'Please add a stock symbol, for example:\\n<code>/synth ASIANPAINT</code> or <code>/synth ASIANPAINT 3</code> (weeks, up to 8)';\n} else if (kiteCommands.includes(command)) {\n  route = 'kite';\n} else if (sheetCommands.includes(command) && !(['/watch', '/unwatch'].includes(command) && !arg)) {\n  route = 'sheet';\n} else if (['/watch', '/unwatch'].includes(command)) {\n  text = `Please add a stock symbol, for example:\\n<code>${command} ICICIBANK</code>`;\n} else if (command === '/login') {\n  text = `🔑 <b>Kite login</b>\\n${link}`;\n} else {\n  text = [\n    '🤖 <b>Kite Monitor</b>',\n    '',\n    '<b>Portfolio</b>',\n    '/portfolio · live snapshot of your holdings',\n    '/alerts · check alert thresholds right now',\n    '',\n    '<b>News</b>',\n    '/news · news digest for all your holdings',\n    '/news SYMBOL · news for one stock',\n    '/news watchlist · news digest for your watchlist',\n    '',\n    '<b>Watchlist</b>',\n    '/watchlist · performance of stocks you watch',\n    '/watch SYMBOL · add a stock to your watchlist',\n    '/unwatch SYMBOL · remove it',\n    '',\n    '<b>Risk</b>',\n    '/size STOCK AMOUNT STOP MAXRISK [@PRICE] · how many shares fit your risk',\n    '   STOP: a price (843), a % (14%) or atr',\n    '/stop STOCK PRICE · chart stop for your latest buy (or 14%, or clear)',\n    '/risk · heat, largest risks, stops below breakeven',\n    '/review · weekly review preview (today as the week\\'s close)',\n    '',\n    '<b>Your journal</b>',\n    '/noreason [STOCK] · orders that have no reason yet, with their references (T41)',\n    '/reason T41 reason · record why for that order (once; up to 100 words)',\n    '/why STOCK reason · why you bought (your latest buy order)',\n    '/why STOCK sell reason · why you sold (your latest sale)',\n    '/why STOCK · show the reasons you recorded',\n    '/day DATE · your portfolio on any past date, e.g. /day 2024-06-14',\n    '/history STOCK [days] · one timeline: trades, stops, alerts, news, filings, your reasons',\n    '/alertstats [days] · which alerts were useful and which were noise',\n    '',\n    '<b>Filings and results</b>',\n    '/calendar [days] · results dates, board meetings, ex-dates (next 7 days)',\n    '/filings STOCK [days] · announcements (last 30 days)',\n    '/results STOCK [quarters] · quarterly numbers with year-on-year change (last 4)',\n    '',\n    '<b>Analysis</b>',\n    '/mgmt STOCK [quarters] · what management said, and their delivery record',\n    '/reports STOCK [n] · the latest analyses (10)',\n    '/full_A12 · the full analysis as a file (also /full STOCK mgmt)',\n    '/synth STOCK [weeks] · weekly synthesis now: what happened, thesis, sector (1 week, up to 8)',\n    '/thesis STOCK · check your reasons against the latest evidence',\n    '/card [month] · monthly report card (last month; /card this, /card 2026-11)',\n    '',\n    '/login · get the Kite login link',\n    '/help · show this list'\n  ].join('\\n');\n}\n\nreturn [{ json: {\n  authorized, command, arg, weeks, chatId, replyTo: msg.message_id, route,\n  isPortfolio: route === 'kite',\n  isEngine: route === 'engine',\n  needsSheet: route === 'sheet',\n  text\n} }];"
+      },
+      "id": "8747f218-7a7b-471d-86ab-8c5bb73f5579",
+      "name": "Route Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a39b2056-dbe5-4119-9e4f-a9a5ca492907",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dd7b5dfd-621b-4fb2-8151-1ead63e8c734",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "042340fe-63db-4388-99c2-f46c8136e631",
+              "leftValue": "={{ $json.isPortfolio }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d2d53100-8013-4f93-b2f8-ff411ea82ac4",
+      "name": "Is Portfolio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// /portfolio and /alerts work any day, as long as you're logged in\nreturn [{ json: { force: true } }];"
+      },
+      "id": "d7381d41-0543-421b-bb1d-c1e08adb4986",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "H1J7rNU70dnwN3uW",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/H1J7rNU70dnwN3uW",
+          "cachedResultName": "Kite – Get Portfolio"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "565badf1-35ec-4e87-88ca-dd63bbd485d6",
+      "name": "Get Portfolio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1552,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the reply for /portfolio (snapshot) or /alerts (threshold check)\nconst p = $('Get Portfolio').first().json;\nconst command = $('Route Command').first().json.command;\nconst stamp = $now.toFormat('h:mm a | d LLL yyyy');\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nif (!p.ok) {\n  const loginUrl = `https://kite.zerodha.com/connect/login?v=3&api_key=${$env.KITE_API_KEY}`;\n  const link = `<a href=\"${loginUrl.replace(/&/g, '&amp;')}\">👉 Tap here to log in to Kite</a>`;\n  const text = p.reason === 'not_logged_in'\n    ? `🔒 You haven't logged in to Kite today.\\n${link}`\n    : `⚠️ Couldn't fetch your portfolio: ${esc(p.message || p.reason)}\\n${link}`;\n  return [{ json: { text } }];\n}\n\nconst t = p.totals;\nconst money = n => (n < 0 ? '-' : '+') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');\nconst plain = n => '₹' + Math.round(n).toLocaleString('en-IN');\nconst pct = n => (n > 0 ? '+' : '') + Number(n).toFixed(2) + '%';\nconst pct1 = n => (n > 0 ? '+' : '') + Number(n).toFixed(1);\nconst dot = n => n > 0 ? '🟢' : n < 0 ? '🔴' : '⚪';\nconst short = n => {\n  const a = Math.abs(n);\n  const s = a >= 1e5 ? (a / 1e5).toFixed(1) + 'L' : a >= 1e3 ? (a / 1e3).toFixed(1) + 'k' : String(Math.round(a));\n  return (n < 0 ? '-' : '+') + s;\n};\nconst pad = (s, w, right) => { s = String(s); if (s.length > w) s = s.slice(0, w); return right ? s.padStart(w) : s.padEnd(w); };\nconst table = (rows, h2, h3, h4, c2, c3, c4) => {\n  const head = pad('STOCK', 10) + pad(h2, 7, true) + pad(h3, 8, true) + pad(h4, 7, true);\n  const body = rows.map(r => pad(r.symbol, 10) + pad(c2(r), 7, true) + pad(c3(r), 8, true) + pad(c4(r), 7, true));\n  return `<pre>${esc([head, '-'.repeat(32), ...body].join('\\n'))}</pre>`;\n};\n\n// Market status, so you know whether prices are live\nconst mins = $now.hour * 60 + $now.minute;\nconst marketOpen = $now.weekday <= 5 && mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30;\nconst status = marketOpen ? '🟢 market open' : '⚪ market closed, last prices';\n\nconst byWorst = (a, b) => a.day_change_pct - b.day_change_pct;\nconst holdings = p.items.filter(i => i.section === 'holding').sort(byWorst);\nconst positions = p.items.filter(i => i.section === 'position').sort(byWorst);\n\n// ---------- /alerts: which thresholds are crossed right now ----------\n// Read-only: does not change the scheduled monitor's alert memory.\nif (command === '/alerts') {\n  const cfg = p.config || {};\n  const steps = (s, d) => String(s || d).split(',').map(x => parseFloat(x)).filter(x => x > 0).sort((a, b) => a - b);\n  const stockSteps = steps(cfg.stock_drop_steps, '5,10,15');\n  const portSteps = steps(cfg.portfolio_drop_steps, '3,6');\n  const buySteps = steps(cfg.buy_price_drop_steps, '20');\n  const crossed = (drop, st) => st.filter(x => drop >= x).pop() || 0;\n  const price = n => Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\n  const abs2 = n => Math.abs(n).toFixed(2);\n\n  const hits = [];\n  let lvl = crossed(-t.day_change_pct, portSteps);\n  if (lvl) hits.push(`🚨 <b>Portfolio</b> down ${abs2(t.day_change_pct)}% today (${money(t.day_pnl)}), beyond -${lvl}%`);\n  for (const i of holdings) {\n    lvl = crossed(-i.day_change_pct, stockSteps);\n    if (lvl) hits.push(`🔻 <b>${esc(i.symbol)}</b> down ${abs2(i.day_change_pct)}% today at ₹${price(i.last_price)} (${money(i.day_pnl)}), beyond -${lvl}%`);\n    lvl = crossed(-i.overall_pnl_pct, buySteps);\n    if (lvl) hits.push(`📉 <b>${esc(i.symbol)}</b> is ${abs2(i.overall_pnl_pct)}% below your buy price (avg ₹${price(i.avg_price)} → ₹${price(i.last_price)}), beyond -${lvl}%`);\n  }\n  for (const i of positions) {\n    lvl = crossed(-i.day_change_pct, stockSteps);\n    if (lvl) hits.push(`🔻 <b>${esc(i.symbol)}</b> (today's position, ${esc(i.product)}) down ${abs2(i.day_change_pct)}% since entry (${money(i.day_pnl)}), beyond -${lvl}%`);\n  }\n\n  const out = [`🔍 <b>Alert check</b> · ${stamp}`, `<i>${status}</i>`, ''];\n  if (hits.length) {\n    out.push(hits.join('\\n\\n'));\n  } else {\n    out.push('✅ No alert thresholds crossed right now.');\n    const worst = holdings[0] || positions[0];\n    if (worst) out.push(`Weakest: <b>${esc(worst.symbol)}</b> ${pct(worst.day_change_pct)}`);\n  }\n  out.push('', `<i>Thresholds: stock -${stockSteps.join('/')}% · portfolio -${portSteps.join('/')}% · buy price -${buySteps.join('/')}%</i>`);\n  return [{ json: { text: out.join('\\n') } }];\n}\n\n// ---------- /portfolio: snapshot ----------\nconst lines = [];\nlines.push(`📈 <b>Portfolio snapshot</b> · ${stamp}`);\nlines.push(`<i>${status}</i>`);\nlines.push('');\nlines.push(`${dot(t.day_change_pct)} <b>Today: ${pct(t.day_change_pct)}</b> (${money(t.day_pnl)})`);\nlines.push(`Invested ${plain(t.invested)} · Current ${plain(t.current_value)}`);\nlines.push(`Overall: <b>${pct(t.overall_pnl_pct)}</b> (${money(t.overall_pnl)})`);\n\nif (holdings.length) {\n  lines.push('', '<b>Holdings</b> <i>(worst first)</i>');\n  lines.push(table(holdings, 'DAY%', 'DAY₹', 'ALL%',\n    r => pct1(r.day_change_pct), r => short(r.day_pnl), r => pct1(r.overall_pnl_pct)));\n}\nif (positions.length) {\n  lines.push('', \"<b>Today's Positions</b> <i>(since entry)</i>\");\n  lines.push(table(positions, 'CHG%', 'P&L₹', 'TYPE',\n    r => pct1(r.day_change_pct), r => short(r.day_pnl), r => r.product || ''));\n}\nif (!holdings.length && !positions.length) lines.push('', '<i>No holdings or positions found.</i>');\n\nreturn [{ json: { text: lines.join('\\n') } }];"
+      },
+      "id": "bbaec837-d5d5-4667-b5c3-317f0198ad4e",
+      "name": "Build Snapshot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "38f520bb-9506-4164-9c4d-d907851e95b0",
+      "name": "Send Snapshot",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1984,
+        0
+      ],
+      "webhookId": "cd8dcd04-c024-5c90-a2cd-c9cb3ff863d5",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ba8b27c7-f4e0-472e-a34f-8c8900497c5b",
+              "leftValue": "={{ $json.needsSheet }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "931fcff4-fa72-4f0a-9a5e-9249849d66ee",
+      "name": "Needs Sheet?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1584,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ $('Route Command').first().json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "0247c30d-5a18-41dc-a40c-ba8b51a64d1d",
+      "name": "Send Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2016,
+        1024
+      ],
+      "webhookId": "e79c31b2-1619-546d-aa27-486c79776814",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "8994036b-8ef3-4f47-a421-302414354ab9",
+      "name": "Get Stock List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        1808,
+        544
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1166415377,
+          "mode": "list",
+          "cachedResultName": "EOD Log",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "6f783f4f-31d3-4e5c-8183-b2967082949c",
+      "name": "Get EOD Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        2016,
+        544
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handles /news, /watch, /unwatch and /watchlist using the Stock Names tab\nconst r = $('Route Command').first().json;\nconst cmd = r.command, sym = r.arg;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst norm = v => String(v ?? '').trim();\nconst num = v => { const n = parseFloat(String(v ?? '').replace(/[₹%,\\s]/g, '')); return isNaN(n) ? null : n; };\nconst pct1 = v => { const n = num(v); return n === null ? '–' : (n > 0 ? '+' : '') + n.toFixed(1); };\nconst pad = (s, w, right) => { s = String(s); if (s.length > w) s = s.slice(0, w); return right ? s.padStart(w) : s.padEnd(w); };\nconst out = (action, text, extra = {}) => [{ json: { action, text, ...extra } }];\n\nconst rows = $('Get Stock List').all().map(i => i.json).filter(x => norm(x.symbol));\nconst statusOf = x => norm(x.status).toLowerCase();\nconst find = s => rows.find(x => norm(x.symbol).toUpperCase() === s);\nconst cleanName = n => (/^(loading|#n\\/a)/i.test(norm(n)) ? '' : norm(n));\nconst perf = x => ({\n  symbol: norm(x.symbol), name: cleanName(x.name), price: x.price, day_pct: x.day_pct,\n  week_pct: x.week_pct, month_pct: x.month_pct, from_high_pct: x.from_high_pct\n});\n\n// ---------- /watchlist ----------\nif (cmd === '/watchlist') {\n  const watch = rows.filter(x => statusOf(x) === 'watch')\n    .sort((a, b) => (num(a.from_high_pct) ?? 0) - (num(b.from_high_pct) ?? 0)); // deepest pullback first\n  if (!watch.length) return out('reply', '👀 Your watchlist is empty.\\nAdd a stock with <code>/watch SYMBOL</code>');\n  const head = pad('STOCK', 10) + pad('DAY%', 6, true) + pad('1W%', 6, true) + pad('1M%', 6, true) + pad('HIGH%', 6, true);\n  const body = watch.map(x => pad(norm(x.symbol), 10) + pad(pct1(x.day_pct), 6, true) + pad(pct1(x.week_pct), 6, true)\n    + pad(pct1(x.month_pct), 6, true) + pad(pct1(x.from_high_pct), 6, true));\n  const prices = watch.map(x => {\n    const p = num(x.price);\n    return `▸ <b>${esc(norm(x.symbol))}</b>${p !== null ? ' ₹' + p.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}${cleanName(x.name) ? ' · ' + esc(cleanName(x.name)) : ''}`;\n  });\n  const text = [\n    `👀 <b>Watchlist</b> · ${$now.toFormat('h:mm a | d LLL yyyy')}`,\n    `<pre>${esc([head, '-'.repeat(34), ...body].join('\\n'))}</pre>`,\n    prices.join('\\n'),\n    '',\n    '<i>HIGH% = distance from 52-week high. Prices via Google Finance, may be ~20 min delayed.</i>'\n  ].join('\\n');\n  return out('reply', text);\n}\n\n// ---------- /watch SYMBOL ----------\nif (cmd === '/watch') {\n  const row = find(sym);\n  const st = row ? statusOf(row) : '';\n  if (row && (st === 'held' || st === '')) return out('reply', `💼 You already hold <b>${esc(sym)}</b>, so it's tracked automatically.`);\n  if (row && st === 'watch') return out('reply', `👀 <b>${esc(sym)}</b> is already on your watchlist.`);\n  if (row) return out('update', `👀 Added <b>${esc(sym)}</b> back to your watchlist.`, { row: { symbol: norm(row.symbol), status: 'watch' } });\n\n  const T = 'LET(t,\"NSE:\"&REGEXREPLACE(INDIRECT(\"A\"&ROW()),\"-[A-Z0-9]+$\",\"\"),';\n  return out('append',\n    `👀 Added <b>${esc(sym)}</b> to your watchlist.\\n<i>Name and prices fill in within a minute. If the name stays blank in the sheet, check that ${esc(sym)} is a valid NSE symbol.</i>`,\n    { row: {\n      symbol: sym, status: 'watch', last_seen: '',\n      name:          `=IFERROR(${T}GOOGLEFINANCE(t,\"name\")),\"\")`,\n      price:         `=IFERROR(${T}GOOGLEFINANCE(t,\"price\")),\"\")`,\n      day_pct:       `=IFERROR(${T}ROUND(GOOGLEFINANCE(t,\"changepct\"),2)),\"\")`,\n      week_pct:      `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/INDEX(GOOGLEFINANCE(t,\"close\",TODAY()-7,TODAY()-2),2,2)-1)*100,2)),\"\")`,\n      month_pct:     `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/INDEX(GOOGLEFINANCE(t,\"close\",TODAY()-30,TODAY()-25),2,2)-1)*100,2)),\"\")`,\n      high_52w:      `=IFERROR(${T}GOOGLEFINANCE(t,\"high52\")),\"\")`,\n      from_high_pct: `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/GOOGLEFINANCE(t,\"high52\")-1)*100,2)),\"\")`\n    } });\n}\n\n// ---------- /unwatch SYMBOL ----------\nif (cmd === '/unwatch') {\n  const row = find(sym);\n  const st = row ? statusOf(row) : '';\n  if (row && st === 'watch') return out('update', `✅ Removed <b>${esc(sym)}</b> from your watchlist.`, { row: { symbol: norm(row.symbol), status: 'removed' } });\n  if (row && (st === 'held' || st === '')) return out('reply', `💼 You hold <b>${esc(sym)}</b>. Holdings are tracked automatically and can't be unwatched.`);\n  return out('reply', `<b>${esc(sym)}</b> isn't on your watchlist.`);\n}\n\n// ---------- /news and /news SYMBOL ----------\nif (cmd === '/news') {\n    // /news watchlist -> the watchlist digest on demand\n  if (sym === 'WATCHLIST') {\n    const watch = rows.filter(x => statusOf(x) === 'watch').map(perf)\n      .sort((a, b) => (num(a.from_high_pct) ?? 0) - (num(b.from_high_pct) ?? 0));\n    if (!watch.length) return out('reply', '👀 Your watchlist is empty.\\nAdd a stock with <code>/watch SYMBOL</code>');\n    const mins = Math.max(1, Math.ceil(watch.length * 25 / 60));\n    return out('research', `👀 Fetching the watchlist digest for ${watch.length} stocks… about ${mins} min.`, {\n      research: { mode: 'digest', style: 'watchlist', chatId: r.chatId, stocks: watch }\n    });\n  }\n  \n  if (sym) {\n    const row = find(sym);\n    const st = row ? statusOf(row) : '';\n    const tracked = row && ['held', 'watch', ''].includes(st);\n    const stock = row ? perf(row) : { symbol: sym, name: '' };\n    return out('research', `📰 Fetching news for <b>${esc(sym)}</b>… about 30 seconds.`, {\n      research: { mode: 'digest', style: 'single', chatId: r.chatId, stocks: [stock],\n        footer: tracked ? '' : `Not on your watchlist. Send /watch ${sym} to track it.` }\n    });\n  }\n\n  // All holdings: performance from Stock Names + latest ALL% from the EOD Log\n  const held = rows.filter(x => ['held', ''].includes(statusOf(x)));\n  if (!held.length) return out('reply', 'No held stocks found in your Stock Names tab.');\n\n  const normDate = v => {\n    const s = norm(v);\n    if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n    const m = s.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);\n    return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';\n  };\n  const latest = {};\n  for (const l of $('Get EOD Log').all().map(i => i.json)) {\n    const d = normDate(l.date), s = norm(l.symbol);\n    if (!d || !s || norm(l.section) !== 'holding') continue;\n    if (!latest[s] || d >= latest[s].d) latest[s] = { d, v: l.overall_pnl_pct };\n  }\n\n  const stocks = held.map(x => ({ ...perf(x), overall_pnl_pct: latest[norm(x.symbol)]?.v ?? '' }));\n  const mins = Math.max(1, Math.ceil(stocks.length * 25 / 60));\n  return out('research', `📰 Fetching news for ${stocks.length} stocks… about ${mins} min. The digest will arrive here.`, {\n    research: { mode: 'digest', style: 'holdings', chatId: r.chatId, stocks }\n  });\n}\n\nreturn out('reply', 'Unknown command. Send /help for the list.');"
+      },
+      "id": "582999ab-7fc7-4f4d-ac78-ea47dbc78c7d",
+      "name": "Handle Sheet Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ed821f39-11f6-44b4-b8e4-7d086647af84",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "research",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "99e5f7ea-d521-4458-92dd-d5cb8b73e31f",
+      "name": "Research?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ $('Handle Sheet Command').first().json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "c9a18bf3-b815-4c7c-aa44-805712318e6e",
+      "name": "Send Ack",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2704,
+        288
+      ],
+      "webhookId": "efa40bec-9f1a-570e-b18f-aa3dc275a3b3",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The input for the Stock Research sub-workflow (digest mode)\nreturn [{ json: $('Handle Sheet Command').first().json.research }];"
+      },
+      "id": "2bb2bb00-62e1-41de-8644-b290db2f9622",
+      "name": "Research Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BxAuByowr7zRcdM9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BxAuByowr7zRcdM9",
+          "cachedResultName": "Kite – Stock Research"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "7c866177-e410-413a-8dfb-db216b1c4ea2",
+      "name": "Run Stock Research",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3136,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7412ec2d-70cb-4024-9840-b2af0a01d475",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "append",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6ab521d2-8fcc-4659-b6ea-5bb759d0213b",
+      "name": "Append?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2704,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pass only the sheet columns to the Google Sheets node\nreturn [{ json: $('Handle Sheet Command').first().json.row }];"
+      },
+      "id": "89220711-3620-4cea-ac2c-f0be028f1c1a",
+      "name": "Append Row Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price",
+              "displayName": "price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_pct",
+              "displayName": "day_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "week_pct",
+              "displayName": "week_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month_pct",
+              "displayName": "month_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "high_52w",
+              "displayName": "high_52w",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from_high_pct",
+              "displayName": "from_high_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED",
+          "useAppend": false
+        }
+      },
+      "id": "8b34cf48-3064-452d-b27d-6e9ebb3bc383",
+      "name": "Append Watch Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        3136,
+        448
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8541631e-8c11-46f2-9aec-fd768acebbe2",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "update",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9b8aa52e-5a03-4ee5-9bce-f740ee154004",
+      "name": "Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2912,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pass only the sheet columns to the Google Sheets node\nreturn [{ json: $('Handle Sheet Command').first().json.row }];"
+      },
+      "id": "83c2c325-7490-467b-9114-e6577796ccce",
+      "name": "Update Row Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "symbol"
+          ],
+          "schema": [
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price",
+              "displayName": "price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_pct",
+              "displayName": "day_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "week_pct",
+              "displayName": "week_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month_pct",
+              "displayName": "month_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "high_52w",
+              "displayName": "high_52w",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from_high_pct",
+              "displayName": "from_high_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "9b807c52-b9e4-43b1-b676-1259c31fb06f",
+      "name": "Update Watch Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        3360,
+        624
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ $('Handle Sheet Command').first().json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "f0457c29-1bcf-420e-9fb7-06492392c34e",
+      "name": "Send Sheet Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3584,
+        656
+      ],
+      "webhookId": "ee710eaa-286f-5466-9b47-291127f99a7e",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "e1",
+              "leftValue": "={{ $('Route Command').first().json.isEngine }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Is Engine?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1312,
+        288
+      ],
+      "id": "bd7e4220-dbc0-4504-9379-e4ed03366e50"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/command",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $('Telegram Trigger').first().json.message.text }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Engine Command",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1536,
+        176
+      ],
+      "id": "638939f7-81a7-4b00-927c-93e124f76215",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ $json.message ? $json.message : '⚠️ The risk engine did not respond. Is the risk-engine container running?' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "name": "Send Engine Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2208,
+        368
+      ],
+      "id": "43acc29b-4ce9-4085-94d7-8400dad33ac5",
+      "webhookId": "3ddf7ac8-6138-5bf3-8428-54dd793d1c52",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Telegram Trigger').first().json.message?.text || '', workflow: 'you', chatId: $('Route Command').first().json.chatId, from_user: true } }];\n"
+      },
+      "id": "26383785-ba7d-44db-98ff-840e39ab6cb8",
+      "name": "Log Typed Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -176
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1360,
+        -176
+      ],
+      "id": "8316ea32-13a1-42e7-af61-5f4817e386ff",
+      "name": "Log Typed Command"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Snapshot').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'telegram_commands', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "8026b050-7caa-46c8-ac63-f5e9a47c9167",
+      "name": "Log Snapshot Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2464,
+        0
+      ],
+      "id": "01f3602f-03cc-4e8c-9806-215683fa0f30",
+      "name": "Log Snapshot"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Route Command').first().json.text, workflow: 'telegram_commands', chatId: $('Route Command').first().json.chatId } }];\n"
+      },
+      "id": "b391f21b-81ff-4572-b830-7ed321237072",
+      "name": "Log Reply Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2272,
+        1024
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2512,
+        1024
+      ],
+      "id": "9e62a6c9-0d55-419a-bdf2-bc8ad44419d2",
+      "name": "Log Reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nreturn [{ json: { text: $('Handle Sheet Command').first().json.text, workflow: 'telegram_commands', chatId: $('Route Command').first().json.chatId } }];\n"
+      },
+      "id": "018e6be3-0e17-45ea-a1aa-89c497c045d1",
+      "name": "Log Sheet Reply Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3904,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        4144,
+        656
+      ],
+      "id": "e6448c63-804f-43f8-bec7-40fab11181b1",
+      "name": "Log Sheet Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "29484fac-b427-4a77-8141-460839996395",
+              "leftValue": "={{ !!$json.document }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b988c0b8-ee7f-45ba-806a-f4da8293aa00",
+      "name": "Has Document?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1984,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "document.base64",
+        "options": {
+          "fileName": "={{ $json.document.filename }}",
+          "mimeType": "text/markdown"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2224,
+        176
+      ],
+      "name": "Make File",
+      "id": "a0479aa7-5f27-4c93-b91d-1ae81f28935a"
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "binaryData": true,
+        "additionalFields": {
+          "caption": "={{ $('Engine Command').first().json.message }}",
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "12f836e0-2d6a-4e2f-939b-99a7aa325fca",
+      "name": "Send Document",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2464,
+        176
+      ],
+      "webhookId": "4a9167b3-9216-560c-99f1-735b9e1f8773",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4e836ed-db4d-46a1-90af-971dd3bc470c",
+              "leftValue": "={{ $('Route Command').first().json.route === 'synth' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f0a7b13-fd49-4d56-ac38-f5e0dd73bd75",
+      "name": "Is Synth?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Route Command').first().json.chatId }}",
+        "text": "={{ '🧭 Weekly synthesis for <b>' + $('Route Command').first().json.arg + '</b> (' + $('Route Command').first().json.weeks + ' week' + ($('Route Command').first().json.weeks > 1 ? 's' : '') + ') started. News search and Gemini take a few minutes; the result comes here.' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML",
+          "reply_to_message_id": "={{ $('Route Command').first().json.replyTo }}"
+        }
+      },
+      "id": "d89f0608-098a-478a-8aa4-4331456f2838",
+      "name": "Synth Ack",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1984,
+        816
+      ],
+      "webhookId": "91453818-8219-56f3-8d3a-8c17734b3133",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// v0.8: /synth STOCK [weeks]\nconst r = $('Route Command').first().json;\nreturn [{ json: { symbols: [r.arg], weeks: r.weeks, chatId: r.chatId } }];\n"
+      },
+      "id": "0adca213-c54f-46a8-9edd-acb83d4a2d8e",
+      "name": "Synth Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2208,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "zZriIz1thwvZlHwc",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/zZriIz1thwvZlHwc",
+          "cachedResultName": "Kite – Weekly Synthesis"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2432,
+        816
+      ],
+      "id": "670c6244-9bad-42bf-a85c-fba5f3c77867",
+      "name": "Run Weekly Synthesis"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Route Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Command": {
+      "main": [
+        [
+          {
+            "node": "Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Log Typed Entry",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Portfolio?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Portfolio?": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Engine?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Get Portfolio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Portfolio": {
+      "main": [
+        [
+          {
+            "node": "Build Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Send Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Sheet?": {
+      "main": [
+        [
+          {
+            "node": "Get Stock List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Synth?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List": {
+      "main": [
+        [
+          {
+            "node": "Get EOD Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get EOD Log": {
+      "main": [
+        [
+          {
+            "node": "Handle Sheet Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Sheet Command": {
+      "main": [
+        [
+          {
+            "node": "Research?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research?": {
+      "main": [
+        [
+          {
+            "node": "Send Ack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Ack": {
+      "main": [
+        [
+          {
+            "node": "Research Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Input": {
+      "main": [
+        [
+          {
+            "node": "Run Stock Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append?": {
+      "main": [
+        [
+          {
+            "node": "Append Row Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Row Data": {
+      "main": [
+        [
+          {
+            "node": "Append Watch Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Watch Row": {
+      "main": [
+        [
+          {
+            "node": "Send Sheet Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update?": {
+      "main": [
+        [
+          {
+            "node": "Update Row Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Sheet Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Row Data": {
+      "main": [
+        [
+          {
+            "node": "Update Watch Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Watch Row": {
+      "main": [
+        [
+          {
+            "node": "Send Sheet Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Engine?": {
+      "main": [
+        [
+          {
+            "node": "Engine Command",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Sheet?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Command": {
+      "main": [
+        [
+          {
+            "node": "Has Document?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Typed Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Typed Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Snapshot Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Reply Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Sheet Reply Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Sheet Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Document?": {
+      "main": [
+        [
+          {
+            "node": "Make File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Engine Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make File": {
+      "main": [
+        [
+          {
+            "node": "Send Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Log Snapshot Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Reply Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Sheet Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Sheet Reply Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Synth?": {
+      "main": [
+        [
+          {
+            "node": "Synth Ack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synth Ack": {
+      "main": [
+        [
+          {
+            "node": "Synth Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synth Input": {
+      "main": [
+        [
+          {
+            "node": "Run Weekly Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

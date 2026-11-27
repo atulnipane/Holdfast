@@ -1,0 +1,1343 @@
+{
+  "name": "Kite – EOD Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 15 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "9f3705f0-009e-4b2b-b0cb-ff2fa92af3de",
+      "name": "EOD Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Manual test runs bypass the weekend/holiday/market-hours checks\nreturn [{ json: { force: ['test', 'manual'].includes($execution.mode) } }];"
+      },
+      "id": "2deed0ad-f7bb-4948-a426-d9e6d349501f",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "H1J7rNU70dnwN3uW",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/H1J7rNU70dnwN3uW",
+          "cachedResultName": "Kite – Get Portfolio"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "60aa4b5c-ceb6-46b9-9c1d-bd6cbe3be174",
+      "name": "Get Portfolio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "89452528-e34a-4228-8b97-0e8250811125",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2fb5f107-b1cf-4747-b104-bb4747640c20",
+      "name": "Report Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds the end-of-day Telegram message (Telegram HTML: bold text + monospace tables)\nconst p = $('Get Portfolio').first().json;\nconst t = p.totals;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst money = n => (n < 0 ? '-' : '+') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');\nconst plain = n => '₹' + Math.round(n).toLocaleString('en-IN');\nconst pct = n => (n > 0 ? '+' : '') + Number(n).toFixed(2) + '%';\nconst pct1 = n => (n > 0 ? '+' : '') + Number(n).toFixed(1);\nconst dot = n => n > 0 ? '🟢' : n < 0 ? '🔴' : '⚪';\n// Compact rupees for the table: 950, 1.2k, 3.4L\nconst short = n => {\n  const a = Math.abs(n);\n  const s = a >= 1e5 ? (a / 1e5).toFixed(1) + 'L' : a >= 1e3 ? (a / 1e3).toFixed(1) + 'k' : String(Math.round(a));\n  return (n < 0 ? '-' : '+') + s;\n};\nconst pad = (s, w, right) => {\n  s = String(s);\n  if (s.length > w) s = s.slice(0, w);\n  return right ? s.padStart(w) : s.padEnd(w);\n};\n// 32-character-wide table so it fits a phone screen without wrapping\nconst table = (rows, h2, h3, h4, c2, c3, c4) => {\n  const head = pad('STOCK', 10) + pad(h2, 7, true) + pad(h3, 8, true) + pad(h4, 7, true);\n  const body = rows.map(r => pad(r.symbol, 10) + pad(c2(r), 7, true) + pad(c3(r), 8, true) + pad(c4(r), 7, true));\n  return `<pre>${esc([head, '-'.repeat(32), ...body].join('\\n'))}</pre>`;\n};\n\nconst byWorst = (a, b) => a.day_change_pct - b.day_change_pct;\nconst holdings = p.items.filter(i => i.section === 'holding').sort(byWorst);\nconst positions = p.items.filter(i => i.section === 'position').sort(byWorst);\n\nconst lines = [];\nlines.push(`📊 <b>EOD Report</b> · ${$now.toFormat('dd LLL yyyy')}`);\nlines.push('');\nlines.push(`${dot(t.day_change_pct)} <b>Portfolio today: ${pct(t.day_change_pct)}</b> (${money(t.day_pnl)})`);\nlines.push(`Invested ${plain(t.invested)} · Current ${plain(t.current_value)}`);\nlines.push(`Overall: <b>${pct(t.overall_pnl_pct)}</b> (${money(t.overall_pnl)})`);\n\nif (holdings.length) {\n  const worst = holdings[0], best = holdings[holdings.length - 1];\n  lines.push('');\n  lines.push(`🔻 Worst: <b>${esc(worst.symbol)}</b> ${pct(worst.day_change_pct)}`);\n  if (best !== worst) lines.push(`🔺 Best: <b>${esc(best.symbol)}</b> ${pct(best.day_change_pct)}`);\n  lines.push('', '<b>Holdings</b> <i>(worst first)</i>');\n  lines.push(table(holdings, 'DAY%', 'DAY₹', 'ALL%',\n    r => pct1(r.day_change_pct), r => short(r.day_pnl), r => pct1(r.overall_pnl_pct)));\n}\nif (positions.length) {\n  lines.push('', \"<b>Today's Positions</b> <i>(since entry)</i>\");\n  lines.push(table(positions, 'CHG%', 'P&L₹', 'TYPE',\n    r => pct1(r.day_change_pct), r => short(r.day_pnl), r => r.product || ''));\n}\nif (!holdings.length && !positions.length) lines.push('', '<i>No holdings or positions found.</i>');\nlines.push('', '<i>k = thousand, L = lakh. ALL% = vs your buy price.</i>');\n\nreturn [{ json: { text: lines.join('\\n'), chatId: p.config.chat_id } }];"
+      },
+      "id": "55fa48bc-9577-4816-9228-c46d48c1314a",
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "02850537-f2b7-40b0-ae2c-d56e0a31fea2",
+      "name": "Send Report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1104,
+        112
+      ],
+      "webhookId": "05a899b5-8ed7-536b-9f7a-ae1df7c8cbfc",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One row per stock for the EOD Log sheet (keys match the sheet headers)\nconst p = $('Get Portfolio').first().json;\nreturn p.items.map(i => ({ json: {\n  date: p.today,\n  symbol: i.symbol,\n  exchange: i.exchange,\n  section: i.section,\n  quantity: i.quantity,\n  avg_price: i.avg_price,\n  close_price: i.last_price,\n  day_change_pct: i.day_change_pct,\n  day_pnl: i.day_pnl,\n  overall_pnl_pct: i.overall_pnl_pct\n} }));"
+      },
+      "id": "c1355fda-6782-41d1-baad-d84f58ed5d64",
+      "name": "Build Log Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1166415377,
+          "mode": "list",
+          "cachedResultName": "EOD Log",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.date }}",
+            "symbol": "={{ $json.symbol }}",
+            "exchange": "={{ $json.exchange }}",
+            "section": "={{ $json.section }}",
+            "quantity": "={{ $json.section }}",
+            "avg_price": "={{ $json.avg_price }}",
+            "close_price": "={{ $json.close_price }}",
+            "day_change_pct": "={{ $json.day_change_pct }}",
+            "day_pnl": "={{ $json.day_pnl }}",
+            "overall_pnl_pct": "={{ $json.overall_pnl_pct }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "exchange",
+              "displayName": "exchange",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "section",
+              "displayName": "section",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "quantity",
+              "displayName": "quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "avg_price",
+              "displayName": "avg_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "close_price",
+              "displayName": "close_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_change_pct",
+              "displayName": "day_change_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_pnl",
+              "displayName": "day_pnl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "overall_pnl_pct",
+              "displayName": "overall_pnl_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "8fc25de6-c824-475c-b48f-0a9b63e7954a",
+      "name": "Append EOD Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        1552,
+        112
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tell the user if the report could not run (silent on weekends/holidays)\nconst p = $('Get Portfolio').first().json;\nconst cfg = p.config || {};\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst quiet = ['weekend', 'holiday'].includes(p.reason);\nconst text = p.reason === 'not_logged_in'\n  ? \"⚠️ EOD report skipped: you didn't log in to Kite today.\"\n  : `⚠️ EOD report failed: ${esc(p.message || p.reason)}`;\nreturn [{ json: { send: !quiet && !!cfg.chat_id, text, chatId: cfg.chat_id } }];"
+      },
+      "id": "aee5d02a-2587-4f91-99cf-691fac498325",
+      "name": "Skip Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "08c99bae-a494-40a1-ad55-59a0adc8ff45",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bd42cec7-9aca-43f1-9819-3d896a4b6a1b",
+      "name": "Notify Skip?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1168,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "71e0f78e-8e0a-4326-8f82-ba2feb046788",
+      "name": "Send Skip Notice",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1392,
+        592
+      ],
+      "webhookId": "550a01d7-478b-55c4-b5ce-0a13c6416730",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1166415377,
+          "mode": "list",
+          "cachedResultName": "EOD Log",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1808,
+        112
+      ],
+      "id": "5cf821b5-642e-4086-8b1b-c9f7b761af06",
+      "name": "Get EOD Log",
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Multi-day check: today's price vs the close N logged trading days ago\nconst p = $('Get Portfolio').first().json;\nconst cfg = p.config || {};\nconst N = Math.max(1, parseInt(cfg.multiday_window_days, 10) || 5);\nconst threshold = parseFloat(cfg.multiday_drop_pct) || 15;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst num = v => parseFloat(String(v ?? '').replace(/[₹,\\s]/g, ''));\nconst price = n => Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\n\n// Accept 2026-11-10 or 10/11/2026 (in case Sheets reformats the date)\nconst normDate = v => {\n  const s = String(v ?? '').trim();\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  const m = s.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);\n  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';\n};\n\n// History = past holding rows only (today excluded)\nconst history = $('Get EOD Log').all().map(i => i.json)\n  .map(r => ({ date: normDate(r.date), symbol: String(r.symbol ?? '').trim(),\n               section: String(r.section ?? '').trim(), close: num(r.close_price) }))\n  .filter(r => r.date && r.date < p.today && r.section === 'holding' && r.close > 0);\n\nconst dates = [...new Set(history.map(r => r.date))].sort().reverse(); // newest first\nconst out = (send, text, info = {}) => [{ json: { send, text, chatId: cfg.chat_id, ...info } }];\nif (dates.length < N) {\n  return out(false, '', { reason: 'not_enough_history', daysLogged: dates.length, daysNeeded: N });\n}\n\nconst refDate = dates[N - 1];\nconst refClose = {};\nfor (const r of history) if (r.date === refDate) refClose[r.symbol] = r.close; // last row wins\n\nconst lines = [];\nfor (const i of p.items.filter(x => x.section === 'holding')) {\n  const then = refClose[i.symbol];\n  if (!then) continue; // not held on the reference day\n  const dropPct = (then - i.last_price) / then * 100;\n  if (dropPct >= threshold) {\n    lines.push(`📉 ${esc(i.symbol)} down ${dropPct.toFixed(2)}% over ${N} trading days (₹${price(then)} on ${refDate} → ₹${price(i.last_price)} today)`);\n  }\n}\n\nif (!lines.length) return out(false, '', { reason: 'no_multiday_drops', refDate });\nconst text = [`🗓️ Multi-day drop alert (≥${threshold}% over ${N} days)`, ...lines].join('\\n\\n');\nreturn out(true, text, { refDate, count: lines.length });"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        112
+      ],
+      "id": "45025267-c653-40b0-b36a-4bd70327ded5",
+      "name": "Multi-day Check"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "e42fb7de-c4d0-4c0a-9c3f-8912aaf240a1",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "=1",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2352,
+        96
+      ],
+      "id": "186924aa-4e53-4734-8b25-b78c46b0bfb9",
+      "name": "Has Multi-day Drops?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "ffe24650-e3ae-418d-8116-6be531eca8f4",
+      "name": "Send Multi-day Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2688,
+        80
+      ],
+      "webhookId": "550a01d7-478b-55c4-b5ce-0a13c6416730",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1552,
+        -128
+      ],
+      "id": "94ab1ee6-7ad0-4489-8f66-f91537ddb4a4",
+      "name": "Get Stock Names",
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Picks the worst fallers of the day for news research\nconst p = $('Get Portfolio').first().json;\nconst cfg = p.config || {};\nconst threshold = parseFloat(cfg.research_threshold_pct) || 5;\nconst maxStocks = parseInt(cfg.research_max_stocks, 10) || 5;\n\n// Company names from the \"Stock Names\" tab give much better search results\nconst names = {};\nfor (const i of $('Get Stock Names').all()) {\n  const s = String(i.json.symbol ?? '').trim(), n = String(i.json.name ?? '').trim();\n  if (s && n) names[s] = n;\n}\n\nconst seen = new Set();\nconst picks = p.items\n  .filter(i => i.day_change_pct <= -threshold)\n  .sort((a, b) => a.day_change_pct - b.day_change_pct)\n  .filter(i => !seen.has(i.symbol) && seen.add(i.symbol))\n  .slice(0, maxStocks);\n\nreturn picks.map(i => {\n  const name = names[i.symbol] || '';\n  const query = name ? `${name} share price fall today` : `${i.symbol} NSE share price fall today`;\n  return { json: {\n    symbol: i.symbol, name, section: i.section, day_change_pct: i.day_change_pct,\n    chatId: cfg.chat_id, query\n  } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -128
+      ],
+      "id": "f0ccab66-c400-4e0a-82d4-14a17e109d62",
+      "name": "Pick Research Stocks",
+      "alwaysOutputData": false,
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1536,
+        -624
+      ],
+      "id": "b6203ac9-38b9-4e7d-aa82-8bd969a6d221",
+      "name": "Get Stock List",
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sync step 1: update status/last_seen for rows already in Stock Names\n// v0.10.0: core rows (status 'core' or stock_type 'core', your portfolio outside Zerodha) are never touched\nconst p = $('Get Portfolio').first().json;\nconst today = p.today;\n\n// What you hold right now: all holdings + today's delivery (CNC) buys, no intraday\nconst current = new Set(p.items\n  .filter(i => i.section === 'holding' || (i.section === 'position' && i.product === 'CNC' && i.quantity > 0))\n  .map(i => i.symbol));\n\nconst rows = $('Get Stock List').all().map(i => i.json).filter(r => String(r.symbol ?? '').trim());\nconst updates = [];\nfor (const r of rows) {\n  const symbol = String(r.symbol).trim();\n  const status = String(r.status ?? '').trim().toLowerCase();\n  const type = String(r.stock_type ?? '').trim().toLowerCase();\n  if (status === 'core' || type === 'core') continue;   // v0.10.0: not in Kite by design; never 'held' or 'sold'\n  if (current.has(symbol)) {\n    // held (also flips 'watch' or 'sold' to 'held' when you buy it)\n    if (status !== 'held' || String(r.last_seen ?? '').trim() !== today) {\n      updates.push({ symbol, status: 'held', last_seen: today });\n    }\n  } else if ((status === 'held' || status === '') && current.size > 0) {\n    // no longer held -> sold (skipped if Kite returned nothing, as a safety net)\n    updates.push({ symbol, status: 'sold' });\n  }\n  // 'watch' rows you don't hold are never touched\n}\nreturn updates.map(u => ({ json: u }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1744,
+        -528
+      ],
+      "id": "3a905960-8e70-42c5-95bd-e28d6ec9257a",
+      "name": "Find Status Changes"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "symbol"
+          ],
+          "schema": [
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price",
+              "displayName": "price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_pct",
+              "displayName": "day_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "week_pct",
+              "displayName": "week_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month_pct",
+              "displayName": "month_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "high_52w",
+              "displayName": "high_52w",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from_high_pct",
+              "displayName": "from_high_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1984,
+        -528
+      ],
+      "id": "464a620c-8ff4-4927-9121-4d3f46a075bc",
+      "name": "Update Stock Status",
+      "executeOnce": false,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sync step 2: add rows for stocks you hold that aren't in Stock Names yet\nconst p = $('Get Portfolio').first().json;\nconst today = p.today;\n\nconst current = [...new Set(p.items\n  .filter(i => i.section === 'holding' || (i.section === 'position' && i.product === 'CNC' && i.quantity > 0))\n  .map(i => i.symbol))];\n\nconst existing = new Set($('Get Stock List').all()\n  .map(i => String(i.json.symbol ?? '').trim()).filter(Boolean));\n\n// Same formulas as the sheet; they work in any row because they read column A of their own row\nconst T = 'LET(t,\"NSE:\"&REGEXREPLACE(INDIRECT(\"A\"&ROW()),\"-[A-Z0-9]+$\",\"\"),';\nconst f = {\n  name:          `=IFERROR(${T}GOOGLEFINANCE(t,\"name\")),\"\")`,\n  price:         `=IFERROR(${T}GOOGLEFINANCE(t,\"price\")),\"\")`,\n  day_pct:       `=IFERROR(${T}ROUND(GOOGLEFINANCE(t,\"changepct\"),2)),\"\")`,\n  week_pct:      `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/INDEX(GOOGLEFINANCE(t,\"close\",TODAY()-7,TODAY()-2),2,2)-1)*100,2)),\"\")`,\n  month_pct:     `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/INDEX(GOOGLEFINANCE(t,\"close\",TODAY()-30,TODAY()-25),2,2)-1)*100,2)),\"\")`,\n  high_52w:      `=IFERROR(${T}GOOGLEFINANCE(t,\"high52\")),\"\")`,\n  from_high_pct: `=IFERROR(${T}ROUND((GOOGLEFINANCE(t,\"price\")/GOOGLEFINANCE(t,\"high52\")-1)*100,2)),\"\")`\n};\n\nreturn current.filter(s => !existing.has(s)).map(symbol => ({ json: {\n  symbol, name: f.name, status: 'held', last_seen: today,\n  price: f.price, day_pct: f.day_pct, week_pct: f.week_pct, month_pct: f.month_pct,\n  high_52w: f.high_52w, from_high_pct: f.from_high_pct\n} }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1744,
+        -752
+      ],
+      "id": "fc67a22b-c2dd-426e-9e6c-bfbd0938bbc3",
+      "name": "Find New Stocks"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 573404887,
+          "mode": "list",
+          "cachedResultName": "Stock Names",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "symbol"
+          ],
+          "schema": [
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price",
+              "displayName": "price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "day_pct",
+              "displayName": "day_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "week_pct",
+              "displayName": "week_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month_pct",
+              "displayName": "month_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "high_52w",
+              "displayName": "high_52w",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "from_high_pct",
+              "displayName": "from_high_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1984,
+        -752
+      ],
+      "id": "d1866f8f-09cc-4822-9a28-2320297fb128",
+      "name": "Append New Stocks",
+      "executeOnce": false,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "BxAuByowr7zRcdM9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/BxAuByowr7zRcdM9",
+          "cachedResultName": "Kite – Stock Research"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1984,
+        -128
+      ],
+      "id": "cce6179e-90e6-4cf8-9f88-4789f54ad293",
+      "name": "Run Stock Research"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Build Report').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "14e2ae79-6330-4103-8d24-1ac935a397cd",
+      "name": "Log Report Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1552,
+        272
+      ],
+      "id": "f2d9c289-ccb7-4e25-9737-fc633912ebaa",
+      "name": "Log Report"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Skip Notice').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "7655de57-e068-46b5-8e70-330d70545b20",
+      "name": "Log Skip Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1904,
+        592
+      ],
+      "id": "794fe488-ef86-4b50-9f33-6acd5f7f782e",
+      "name": "Log Skip Notice"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Multi-day Check').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'eod_report', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "5dcdc841-1f0f-4ab3-ad41-9acf3eb50a44",
+      "name": "Log Multi-day Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2944,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        3184,
+        80
+      ],
+      "id": "314211aa-b96b-415b-a9b8-63d5d3519120",
+      "name": "Log Multi-day Alert"
+    }
+  ],
+  "connections": {
+    "EOD Schedule": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Get Portfolio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Portfolio": {
+      "main": [
+        [
+          {
+            "node": "Report Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Ready?": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report": {
+      "main": [
+        [
+          {
+            "node": "Send Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Report": {
+      "main": [
+        [
+          {
+            "node": "Build Log Rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Stock Names",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Stock List",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Report Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Log Rows": {
+      "main": [
+        [
+          {
+            "node": "Append EOD Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Notice": {
+      "main": [
+        [
+          {
+            "node": "Notify Skip?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Skip?": {
+      "main": [
+        [
+          {
+            "node": "Send Skip Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append EOD Log": {
+      "main": [
+        [
+          {
+            "node": "Get EOD Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get EOD Log": {
+      "main": [
+        [
+          {
+            "node": "Multi-day Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Multi-day Check": {
+      "main": [
+        [
+          {
+            "node": "Has Multi-day Drops?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Multi-day Drops?": {
+      "main": [
+        [
+          {
+            "node": "Send Multi-day Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock Names": {
+      "main": [
+        [
+          {
+            "node": "Pick Research Stocks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Research Stocks": {
+      "main": [
+        [
+          {
+            "node": "Run Stock Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Stock List": {
+      "main": [
+        [
+          {
+            "node": "Find Status Changes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Find New Stocks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Status Changes": {
+      "main": [
+        [
+          {
+            "node": "Update Stock Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Stock Status": {
+      "main": [
+        []
+      ]
+    },
+    "Find New Stocks": {
+      "main": [
+        [
+          {
+            "node": "Append New Stocks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Report Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Skip Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Skip Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Multi-day Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Multi-day Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Skip Notice": {
+      "main": [
+        [
+          {
+            "node": "Log Skip Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Multi-day Alert": {
+      "main": [
+        [
+          {
+            "node": "Log Multi-day Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

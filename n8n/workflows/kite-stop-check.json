@@ -1,0 +1,203 @@
+{
+  "name": "Kite – Stop Check",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 16 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "324a1874-1ccc-4678-b0e5-048005eb3801",
+      "name": "After Market Close",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://risk-engine:8000/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Engine-Key",
+              "value": "={{ $env.ENGINE_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "af560626-00f0-41df-90df-8a415bbc48c3",
+      "name": "Engine Sync",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "2d335d99-e332-4bfd-9a64-ac488d8f2a3a",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "67ac94c2-9978-4484-8c20-0154054818fe",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The engine already wrote the message; this adds the chat ID and handles errors\nconst r = $('Engine Sync').first().json;\nconst cfg = $('Parse Config').first().json.config;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst reason = r.error ? (r.error.message || JSON.stringify(r.error)) : '';\nconst text = r.message\n  ? r.message\n  : `⚠️ <b>Stop check failed</b>: ${esc(reason || 'the risk engine did not respond')}.\\nIs the risk-engine container running? Check with: docker ps`;\nreturn [{ json: { chatId: cfg.chat_id, text } }];"
+      },
+      "id": "6e040f21-4ea1-4c6d-a103-5e129b5ade58",
+      "name": "Build Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "4d91ff78-6ea7-4051-af5a-a3bc701db7e0",
+      "name": "Send Stop Check",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1104,
+        0
+      ],
+      "webhookId": "2c370915-a1ff-57c8-8028-6a64cf2f6163",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "After Market Close": {
+      "main": [
+        [
+          {
+            "node": "Engine Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Sync": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Build Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Message": {
+      "main": [
+        [
+          {
+            "node": "Send Stop Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

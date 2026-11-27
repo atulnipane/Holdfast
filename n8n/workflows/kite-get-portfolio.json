@@ -1,0 +1,402 @@
+{
+  "name": "Kite – Get Portfolio",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "db5ffb30-9d2a-43a1-8cb6-d1337df0736e",
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "67d6af94-1c00-41df-8010-3ac659d78877",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        224,
+        272
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "d827c24e-5c23-49b2-bebd-23e98216aa05",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 778977945,
+          "mode": "list",
+          "cachedResultName": "Holidays",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "3ff08b02-32b8-405a-820a-d127685fe795",
+      "name": "Get Holidays",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        672,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "nM2spdXdRzmpfIAZ",
+          "mode": "list",
+          "cachedResultName": "kite_session",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/nM2spdXdRzmpfIAZ"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "date",
+              "keyValue": "={{ $now.toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        }
+      },
+      "id": "932a8595-9e27-4584-88a6-102dc79a1b87",
+      "name": "Get Today Session",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        880,
+        272
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides whether we can call Kite right now\nconst input = $('Start').first().json || {};\nconst force = input.force === true;\nconst config = $('Parse Config').first().json.config;\nconst today = $now.toFormat('yyyy-MM-dd');\n\nconst isWeekend = $now.weekday > 5;\nconst holidays = $('Get Holidays').all().map(i => String(i.json.date ?? '').trim());\nconst isHoliday = holidays.includes(today);\n\n// Latest login of today made after 6 AM (earlier tokens expire at ~6 AM)\nconst sessions = $('Get Today Session').all().map(i => i.json)\n  .filter(r => r.access_token && String(r.login_time) >= `${today} 06:00:00`)\n  .sort((a, b) => String(a.login_time).localeCompare(String(b.login_time)));\nconst session = sessions[sessions.length - 1];\n\nlet reason = null;\nif (!force && isWeekend) reason = 'weekend';\nelse if (!force && isHoliday) reason = 'holiday';\nelse if (!session) reason = 'not_logged_in';\n\nreturn [{ json: {\n  ok: !reason, reason, force, today, config,\n  accessToken: session ? session.access_token : ''\n} }];"
+      },
+      "id": "1ba81878-c70a-4d5c-8557-b03c164ebfd7",
+      "name": "Check Session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "278babd1-c270-4653-b811-394575760009",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "175f3ccd-55f4-4b70-b488-79f3dd540ca3",
+      "name": "Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1328,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.kite.trade/portfolio/holdings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Kite-Version",
+              "value": "3"
+            },
+            {
+              "name": "Authorization",
+              "value": "=token {{ $env.KITE_API_KEY }}:{{ $('Check Session').first().json.accessToken }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d7fc0ff0-d4e5-4751-9644-689094cc7fcb",
+      "name": "Get Holdings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1552,
+        144
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://api.kite.trade/portfolio/positions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Kite-Version",
+              "value": "3"
+            },
+            {
+              "name": "Authorization",
+              "value": "=token {{ $env.KITE_API_KEY }}:{{ $('Check Session').first().json.accessToken }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d3eadf69-020d-4a49-befc-de8d18b18f8d",
+      "name": "Get Positions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        64
+      ],
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalises holdings + today's positions into one list with totals\nconst c = $('Check Session').first().json;\nconst holdings = $('Get Holdings').first().json.data || [];\nconst net = (($('Get Positions').first().json.data) || {}).net || [];\nconst r2 = n => Math.round((Number(n) || 0) * 100) / 100;\n\nconst items = [];\nlet totalBase = 0, totalDayPnl = 0, totalInvested = 0, totalCurrent = 0;\n\n// Holdings: day change measured from yesterday's close\nfor (const h of holdings) {\n  const qty = (h.quantity || 0) + (h.t1_quantity || 0);\n  if (!qty) continue;\n  const ltp = h.last_price || 0, prev = h.close_price || 0, avg = h.average_price || 0;\n  const dayPnl = (ltp - prev) * qty;\n  const invested = avg * qty, current = ltp * qty;\n  totalBase += prev * qty; totalDayPnl += dayPnl;\n  totalInvested += invested; totalCurrent += current;\n  items.push({\n    section: 'holding', symbol: h.tradingsymbol, exchange: h.exchange, product: 'CNC',\n    quantity: qty, avg_price: r2(avg), last_price: r2(ltp), prev_close: r2(prev),\n    day_change_pct: prev ? r2((ltp - prev) / prev * 100) : 0,\n    day_pnl: r2(dayPnl),\n    overall_pnl: r2(current - invested),\n    overall_pnl_pct: invested ? r2((current - invested) / invested * 100) : 0\n  });\n}\n\n// Today's open positions: measured from entry price\nfor (const p of net) {\n  const qty = p.quantity || 0;\n  if (!qty) continue;\n  const ltp = p.last_price || 0, avg = p.average_price || 0;\n  const pnl = (ltp - avg) * qty;\n  const base = Math.abs(avg * qty);\n  totalBase += base; totalDayPnl += pnl;\n  totalInvested += base; totalCurrent += base + pnl;\n  const pct = base ? r2(pnl / base * 100) : 0;\n  items.push({\n    section: 'position', symbol: p.tradingsymbol, exchange: p.exchange, product: p.product,\n    quantity: qty, avg_price: r2(avg), last_price: r2(ltp), prev_close: r2(p.close_price),\n    day_change_pct: pct, day_pnl: r2(pnl), overall_pnl: r2(pnl), overall_pnl_pct: pct\n  });\n}\n\nreturn [{ json: {\n  ok: true, reason: null, force: c.force, today: c.today, config: c.config,\n  fetchedAt: $now.toFormat('HH:mm'),\n  items,\n  totals: {\n    day_pnl: r2(totalDayPnl),\n    day_change_pct: totalBase ? r2(totalDayPnl / totalBase * 100) : 0,\n    invested: r2(totalInvested),\n    current_value: r2(totalCurrent),\n    overall_pnl: r2(totalCurrent - totalInvested),\n    overall_pnl_pct: totalInvested ? r2((totalCurrent - totalInvested) / totalInvested * 100) : 0\n  }\n} }];"
+      },
+      "id": "f44e479d-76d5-4a2a-a1dc-db7683770e25",
+      "name": "Compute Portfolio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Kite returned an error (e.g. expired token)\nconst c = $('Check Session').first().json;\nconst raw = $input.first().json;\nconst e = raw.error || raw;\nconst msg = (e && (e.message || e.description)) || 'Unknown Kite API error';\nreturn [{ json: { ok: false, reason: 'api_error', message: String(msg).slice(0, 300),\n  force: c.force, today: c.today, config: c.config } }];"
+      },
+      "id": "d09167b8-5ade-42ae-ad76-96f491b78cef",
+      "name": "API Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Return the reason without the token\nconst c = $input.first().json;\nreturn [{ json: { ok: false, reason: c.reason, force: c.force, today: c.today, config: c.config } }];"
+      },
+      "id": "be63cfd4-f6d2-48ca-a690-ea7d7d8a2799",
+      "name": "Not Ready",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Get Holidays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Holidays": {
+      "main": [
+        [
+          {
+            "node": "Get Today Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Today Session": {
+      "main": [
+        [
+          {
+            "node": "Check Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Session": {
+      "main": [
+        [
+          {
+            "node": "Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready?": {
+      "main": [
+        [
+          {
+            "node": "Get Holdings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Holdings": {
+      "main": [
+        [
+          {
+            "node": "Get Positions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "API Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Positions": {
+      "main": [
+        [
+          {
+            "node": "Compute Portfolio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "API Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

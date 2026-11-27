@@ -1,0 +1,347 @@
+{
+  "name": "Kite – Login Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 8 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "10 9-15 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "69351cbb-d3c1-4a4c-9e13-809726f18aa3",
+      "name": "Login Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Config",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "b94458cc-fb29-4832-8633-2885e9a62867",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        224,
+        112
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the Config sheet (key | value | description) into one object\nconst config = {};\nfor (const item of $input.all()) {\n  const key = String(item.json.key ?? '').trim();\n  if (key) config[key] = String(item.json.value ?? '').trim();\n}\nreturn [{ json: { config } }];"
+      },
+      "id": "1b22cfc3-1e20-4254-8f5b-5aa2a7f3f0e9",
+      "name": "Parse Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Your sheet",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 778977945,
+          "mode": "list",
+          "cachedResultName": "Holidays",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "id": "a8aa5a57-a55c-4638-9b33-2c98f6869ea2",
+      "name": "Get Holidays",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        672,
+        112
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "nM2spdXdRzmpfIAZ",
+          "mode": "list",
+          "cachedResultName": "kite_session",
+          "cachedResultUrl": "/projects/TCxKGKjY3HXLCubn/datatables/nM2spdXdRzmpfIAZ"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "date",
+              "keyValue": "={{ $now.toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        }
+      },
+      "id": "a99b491b-ac71-4791-9c06-4ffbcd0ada3f",
+      "name": "Get Today Session",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        880,
+        112
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides whether to send a login link right now\nconst cfg = $('Parse Config').first().json.config;\nconst today = $now.toFormat('yyyy-MM-dd');\n\nconst isWeekend = $now.weekday > 5; // 6 = Sat, 7 = Sun\nconst holidays = $('Get Holidays').all().map(i => String(i.json.date ?? '').trim());\nconst isHoliday = holidays.includes(today);\n// const loggedIn = $('Get Today Session').all().some(i => i.json.access_token);\nconst loggedIn = $('Verify Token').all().some(i => i.json?.data?.user_id);\n\nconst loginUrl = `https://kite.zerodha.com/connect/login?v=3&api_key=${$env.KITE_API_KEY}`;\nconst isFirstCall = $now.hour < 9; // the 8:45 run\n\nconst link = `<a href=\"${loginUrl.replace(/&/g, '&amp;')}\">👉 Tap here to log in to Kite</a>`;\nconst text = isFirstCall\n  ? `🌅 Good morning! Log in to Kite to start today's monitoring:\\n${link}`\n  : `⏰ Reminder: you haven't logged in to Kite yet. Monitoring is paused until you do.\\n${link}`;\n\n// const text = isFirstCall\n//  ? `🌅 Good morning! Log in to Kite to start today's monitoring:\\n${loginUrl}`\n//  : `⏰ Reminder: you haven't logged in to Kite yet. Monitoring is paused until you do.\\n${loginUrl}`;\n\nreturn [{ json: {\n  shouldSend: !isWeekend && !isHoliday && !loggedIn && !!cfg.chat_id,\n  chatId: cfg.chat_id, text, today, isWeekend, isHoliday, loggedIn\n} }];"
+      },
+      "id": "5a18e7ef-4791-4e67-8ec0-a4d4fd455fc3",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3c5690b2-c9cd-4d14-8447-feb7385de272",
+              "leftValue": "={{ $json.shouldSend }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1d83c93d-e15c-4ca0-93e9-9a2ff71b5582",
+      "name": "Should Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1552,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "532e76f4-a483-4513-b8c1-ee61926ae416",
+      "name": "Send Login Link",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1776,
+        0
+      ],
+      "webhookId": "f7869117-286c-5c32-b630-bc3059edfbc8",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://api.kite.trade/user/profile",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Kite-Version",
+              "value": "3"
+            },
+            {
+              "name": "Authorization",
+              "value": "=token {{ $env.KITE_API_KEY }}:{{ ($('Get Today Session').all().map(i => i.json).filter(r => r.access_token).sort((a, b) => String(a.login_time).localeCompare(String(b.login_time))).pop() || {}).access_token }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1104,
+        112
+      ],
+      "id": "0fe5445f-52df-4f5b-b586-99958e8d070c",
+      "name": "Verify Token",
+      "executeOnce": true,
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "Login Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Parse Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Config": {
+      "main": [
+        [
+          {
+            "node": "Get Holidays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Holidays": {
+      "main": [
+        [
+          {
+            "node": "Get Today Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Today Session": {
+      "main": [
+        [
+          {
+            "node": "Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Should Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Send?": {
+      "main": [
+        [
+          {
+            "node": "Send Login Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}

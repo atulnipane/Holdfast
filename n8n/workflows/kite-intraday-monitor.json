@@ -1,0 +1,269 @@
+{
+  "name": "Kite – Intraday Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 9-15 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "afb252a7-5013-4164-b51b-0bc321841259",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Manual test runs bypass the weekend/holiday/market-hours checks\nreturn [{ json: { force: ['test', 'manual'].includes($execution.mode) } }];"
+      },
+      "id": "05f45300-5a43-4356-ad4e-e24a892ae4d6",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "H1J7rNU70dnwN3uW",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/H1J7rNU70dnwN3uW",
+          "cachedResultName": "Kite – Get Portfolio"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "c8d295ab-ed1f-4a60-b81b-1573df883b70",
+      "name": "Get Portfolio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Checks thresholds (HTML parse mode) and decides which alerts to send (escalation-only)\nconst p = $('Get Portfolio').first().json;\nconst cfg = p.config || {};\nconst isTest = ['test', 'manual'].includes($execution.mode);\nconst state = $getWorkflowStaticData('global');   // persists between scheduled runs\nstate.alerts = state.alerts || {};\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst out = (send, text, info = {}) => [{ json: { send, text, chatId: cfg.chat_id, ...info } }];\n\n// Not logged in / weekend / holiday -> stay quiet (login reminders handle it)\nif (!p.ok) {\n  if (p.reason === 'api_error' && state.apiErrorDate !== p.today) {\n    state.apiErrorDate = p.today; // warn once per day\n    return out(true, `⚠️ <b>Intraday monitor</b> could not reach Kite: ${esc(p.message)}\\nTry logging in again.`, { reason: p.reason });\n  }\n  return out(false, '', { reason: p.reason });\n}\n\n// Time gate: 9:15–15:30, every N minutes from the Config sheet\nconst mins = $now.hour * 60 + $now.minute;\nconst slot = Math.round(mins / 15) * 15;\nconst start = 9 * 60 + 15, end = 15 * 60 + 30;\nconst interval = Math.max(15, parseInt(cfg.intraday_interval_min, 10) || 30);\nif (!isTest) {\n  if (slot < start || slot > end) return out(false, '', { reason: 'outside_market_hours' });\n  if ((slot - start) % interval !== 0) return out(false, '', { reason: 'not_due', slot });\n}\n\n// Thresholds from the Config sheet (with defaults)\nconst steps = (s, d) => String(s || d).split(',').map(x => parseFloat(x)).filter(x => x > 0).sort((a, b) => a - b);\nconst stockSteps = steps(cfg.stock_drop_steps, '5,10,15');\nconst portSteps = steps(cfg.portfolio_drop_steps, '3,6');\nconst buySteps = steps(cfg.buy_price_drop_steps, '20');\nconst crossed = (drop, st) => st.filter(s => drop >= s).pop() || 0;\n\n// Daily alert levels reset each new day\nif (state.date !== p.today) {\n  for (const k of Object.keys(state.alerts)) if (k.startsWith('day|')) delete state.alerts[k];\n  state.date = p.today;\n}\n\nconst money = n => (n < 0 ? '-' : '+') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');\nconst price = n => Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst abs2 = n => Math.abs(n).toFixed(2);\n\nconst lines = [];\nconst check = (key, drop, st, message) => {\n  const lvl = crossed(drop, st);\n  if (lvl > (state.alerts[key] || 0)) { state.alerts[key] = lvl; lines.push(message(lvl)); }\n};\n\nconst t = p.totals;\ncheck('day|PORTFOLIO', -t.day_change_pct, portSteps,\n  lvl => `🚨 <b>Portfolio</b> down ${abs2(t.day_change_pct)}% today (${money(t.day_pnl)}) — crossed -${lvl}%`);\n\nfor (const i of p.items) {\n  if (i.section === 'holding') {\n    check(`day|H|${i.symbol}`, -i.day_change_pct, stockSteps,\n      lvl => `🔻 <b>${esc(i.symbol)}</b> down ${abs2(i.day_change_pct)}% today at ₹${price(i.last_price)} (${money(i.day_pnl)}) — crossed -${lvl}%`);\n\n    const buyKey = `buy|${i.symbol}`;\n    const buyDrop = -i.overall_pnl_pct;\n    if (buySteps.length && buyDrop < buySteps[0]) delete state.alerts[buyKey]; // recovered: re-arm\n    else check(buyKey, buyDrop, buySteps,\n      lvl => `📉 <b>${esc(i.symbol)}</b> is ${abs2(i.overall_pnl_pct)}% below your buy price (avg ₹${price(i.avg_price)} → ₹${price(i.last_price)}) — crossed -${lvl}%`);\n  } else {\n    check(`day|P|${i.symbol}|${i.product}`, -i.day_change_pct, stockSteps,\n      lvl => `🔻 <b>${esc(i.symbol)}</b> (today's position, ${esc(i.product)}) down ${abs2(i.day_change_pct)}% since entry at ₹${price(i.last_price)} (${money(i.day_pnl)}) — crossed -${lvl}%`);\n  }\n}\n\nif (!lines.length) return out(false, '', { reason: 'no_new_alerts', checkedAt: p.fetchedAt, alertState: state.alerts });\nconst text = [`⚠️ <b>Kite alerts</b> · ${$now.toFormat('h:mm a | d LLL yyyy')}`, ...lines].join('\\n\\n');\nreturn out(true, text, { checkedAt: p.fetchedAt, alertState: state.alerts });"
+      },
+      "id": "ebf24225-4926-46f8-9612-16fc53a4a73e",
+      "name": "Evaluate Alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "549ae428-f533-4fd1-8fdd-3f34936f37b0",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f977bfa9-696b-4b6f-a5bb-5ae83784324e",
+      "name": "Has Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "c27b2f3f-3503-470a-96ae-0bb24f66f329",
+      "name": "Send Alerts",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1104,
+        0
+      ],
+      "webhookId": "69a3ab88-1212-57af-bf3a-322dd02d675b",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Kite Monitor Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// What was sent (the HTML we built, so links keep their addresses: decision 6A-3)\nconst sent = $('Evaluate Alerts').all();\nreturn $input.all().map((it, i) => ({ json: { text: sent[i]?.json.text ?? '', workflow: 'intraday_monitor', chatId: sent[i]?.json.chatId } }));\n"
+      },
+      "id": "3ad3f8f2-3314-40d5-9322-0c80be8df7de",
+      "name": "Log Alerts Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "wyAuCKPqldzI3FwI",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/wyAuCKPqldzI3FwI",
+          "cachedResultName": "Kite – Journal Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1600,
+        0
+      ],
+      "id": "217635af-1513-45c2-b3ee-8e5c7fbd3155",
+      "name": "Log Alerts"
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Get Portfolio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Portfolio": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Alerts": {
+      "main": [
+        [
+          {
+            "node": "Has Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Alerts?": {
+      "main": [
+        [
+          {
+            "node": "Send Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Alerts Entry": {
+      "main": [
+        [
+          {
+            "node": "Log Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Alerts": {
+      "main": [
+        [
+          {
+            "node": "Log Alerts Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "active": false
+}
