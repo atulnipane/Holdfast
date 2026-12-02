@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="726" viewBox="0 0 1160 726">
+  <title>Holdfast product overview</title>
+  <desc>Holdfast portfolio intelligence overview: Monitor, Protect, Research and Remember.</desc>
+  <defs>
+    <style>
+      .eyebrow { font: 600 11px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: .7px; }
+      .headline { font: 700 40px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .subtitle { font: 400 17px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .panel-label { font: 600 10px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: .35px; }
+      .panel-head { font: 700 31px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .panel-body { font: 400 15px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .small { font: 600 10px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: .25px; }
+      .risk-boundary { font: 400 12px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .number { font: 600 11px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .row-title { font: 600 19px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .row-body { font: 400 14px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .footer { font: 600 10px Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: .2px; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1160" height="726" rx="24" fill="#F5F3ED"/>
+
+  <!-- Header -->
+  <text x="64" y="68" class="eyebrow" fill="#64748B">H O L D F A S T   /   PORTFOLIO INTELLIGENCE</text>
+  <text x="64" y="119" class="headline" fill="#1F2933">See the signals. Respect the rules.</text>
+  <text x="64" y="157" class="subtitle" fill="#64748B">A portfolio research and risk-intelligence system, built to keep decisions grounded.</text>
+
+  <!-- Left positioning panel -->
+  <rect x="64" y="188" width="300" height="418" rx="18" fill="#FAF9F6" stroke="#E9E5DC" stroke-width="1.2"/>
+  <text x="91" y="229" class="panel-label" fill="#64748B">THE OPERATING IDEA</text>
+  <text x="91" y="278" class="panel-head" fill="#1F2933">
+    <tspan x="91" dy="0">Research with</tspan>
+    <tspan x="91" dy="38">context. Risk</tspan>
+    <tspan x="91" dy="38">with rules.</tspan>
+  </text>
+  <text x="91" y="393" class="panel-body" fill="#59636D">
+    <tspan x="91" dy="0">Holdfast brings portfolio</tspan>
+    <tspan x="91" dy="18">monitoring, structured research</tspan>
+    <tspan x="91" dy="18">and investment memory into one</tspan>
+    <tspan x="91" dy="18">self-hosted system.</tspan>
+  </text>
+  <rect x="91" y="488" width="190" height="32" rx="8" fill="#EEECE6"/>
+  <text x="103" y="508" class="small" fill="#2563EB">KITE CONNECTION  /  READ-ONLY</text>
+  <text x="91" y="553" class="risk-boundary" fill="#64748B">No order placement or GTT modification.</text>
+
+  <!-- Capability 01: Monitor -->
+  <g id="monitor">
+    <rect x="388" y="188" width="680" height="94" rx="14" fill="#FAF9F6" stroke="#E9E5DC" stroke-width="1.2"/>
+    <rect x="407" y="211" width="48" height="48" rx="12" fill="#FFFFFF" stroke="#E9E5DC"/>
+    <path d="M419 235h6l4.5-12 6 24 4.5-12h6" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="471" y="227" class="number" fill="#2563EB">01</text>
+    <text x="494" y="227" class="row-title" fill="#1F2933">Monitor</text>
+    <text x="471" y="256" class="row-body" fill="#59636D">Zerodha holdings, prices, portfolio activity and scheduled alerts.</text>
+  </g>
+
+  <!-- Capability 02: Protect -->
+  <g id="protect">
+    <rect x="388" y="296" width="680" height="94" rx="14" fill="#FAF9F6" stroke="#E9E5DC" stroke-width="1.2"/>
+    <rect x="407" y="319" width="48" height="48" rx="12" fill="#FFFFFF" stroke="#E9E5DC"/>
+    <path d="M431 329l10 4v8c0 8-10 14-10 14s-10-6-10-14v-8l10-4z" fill="none" stroke="#0F766E" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="m426.5 341 3 3 6-6" fill="none" stroke="#0F766E" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="471" y="335" class="number" fill="#0F766E">02</text>
+    <text x="496" y="335" class="row-title" fill="#1F2933">Protect</text>
+    <text x="471" y="364" class="row-body" fill="#59636D">Deterministic rules for thesis stops, position sizing, portfolio heat and GTT comparison.</text>
+  </g>
+
+  <!-- Capability 03: Research -->
+  <g id="research">
+    <rect x="388" y="404" width="680" height="94" rx="14" fill="#FAF9F6" stroke="#E9E5DC" stroke-width="1.2"/>
+    <rect x="407" y="427" width="48" height="48" rx="12" fill="#FFFFFF" stroke="#E9E5DC"/>
+    <circle cx="429" cy="447" r="9" fill="none" stroke="#7C3AED" stroke-width="1.9"/>
+    <path d="m436 454 7 7m-17-16h7m-7 5h7" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round"/>
+    <text x="471" y="443" class="number" fill="#7C3AED">03</text>
+    <text x="496" y="443" class="row-title" fill="#1F2933">Research</text>
+    <text x="471" y="472" class="row-body" fill="#59636D">NSE disclosures, results and earnings-call material with Gemini-assisted analysis.</text>
+  </g>
+
+  <!-- Capability 04: Remember -->
+  <g id="remember">
+    <rect x="388" y="512" width="680" height="94" rx="14" fill="#FAF9F6" stroke="#E9E5DC" stroke-width="1.2"/>
+    <rect x="407" y="535" width="48" height="48" rx="12" fill="#FFFFFF" stroke="#E9E5DC"/>
+    <path d="M421 543h17v26h-14a3 3 0 0 0-3 3v-26a3 3 0 0 1 3-3z" fill="none" stroke="#B45309" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M421 547h-3v23h3m4-19h9m-9 5h9m-9 5h6" fill="none" stroke="#B45309" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="471" y="551" class="number" fill="#B45309">04</text>
+    <text x="496" y="551" class="row-title" fill="#1F2933">Remember</text>
+    <text x="471" y="580" class="row-body" fill="#59636D">Investment rationale, journal history, thesis checks and periodic synthesis.</text>
+  </g>
+
+  <!-- Guardrails footer -->
+  <rect x="64" y="634" width="1032" height="44" rx="10" fill="#EEECE6"/>
+  <text x="84" y="661" class="footer" fill="#64748B">SELF-HOSTED</text>
+  <text x="340" y="661" class="footer" fill="#64748B">RULE-BASED RISK LOGIC</text>
+  <text x="648" y="661" class="footer" fill="#64748B">NO ORDER EXECUTION</text>
+  <text x="944" y="661" class="footer" fill="#64748B">PORTFOLIO INTELLIGENCE</text>
+</svg>

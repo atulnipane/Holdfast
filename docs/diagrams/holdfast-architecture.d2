@@ -1,0 +1,110 @@
+# Holdfast architecture: the source of images/holdfast-architecture.svg
+# Render from the repository root: d2 --theme 0 --pad 24 docs/diagrams/holdfast-architecture.d2 images/holdfast-architecture.svg
+# Every box and arrow is checked against n8n/workflows/*.json and risk-engine/risk_engine/*.py (27 Nov 2026).
+# One Python service holding two functionally separate engines: the risk engine (deterministic, blue) and the
+# AI analysis engine (Gemini and the AI evaluation, purple), with shared infrastructure between them.
+# Arrows point from the side that makes the call.
+
+classes: {
+  person: {shape: person; width: 64; height: 64; style: {fill: "#F4F6F8"; stroke: "#5B6770"; font-color: "#1F2A33"}}
+  ext: {style: {fill: "#FFFFFF"; stroke: "#8A96A0"; font-color: "#1F2A33"; border-radius: 6; font-size: 18}}
+  group: {style: {fill: "#F7F9FA"; stroke: "#B8C2CA"; font-color: "#3A4650"; border-radius: 8; font-size: 20}}
+  plain: {style: {fill: transparent; stroke: transparent}}
+  rules: {style: {fill: "#E8F1FB"; stroke: "#2F6DB5"; font-color: "#123A66"; border-radius: 6; font-size: 18}}
+  ai: {style: {fill: "#F6EEFB"; stroke: "#8A4FB8"; font-color: "#4A2366"; border-radius: 6; font-size: 18}}
+  store: {shape: cylinder; style: {fill: "#FFFFFF"; stroke: "#5B6770"; font-color: "#1F2A33"; font-size: 18}}
+  rulesgroup: {style: {fill: "#F3F8FD"; stroke: "#2F6DB5"; stroke-width: 2; font-color: "#123A66"; border-radius: 8; font-size: 20; bold: true}}
+  aigroup: {style: {fill: "#FAF5FD"; stroke: "#8A4FB8"; stroke-width: 2; font-color: "#4A2366"; border-radius: 8; font-size: 20; bold: true}}
+  sharedgroup: {style: {fill: "#FFFFFF"; stroke: "#B8C2CA"; stroke-dash: 4; font-color: "#3A4650"; border-radius: 8; font-size: 20}}
+  e: {style: {stroke: "#6B7780"; font-color: "#3A4650"; font-size: 16}}
+}
+
+grid-rows: 4
+vertical-gap: 80
+
+head: "" {
+  class: plain
+  grid-columns: 2
+  horizontal-gap: 100
+  you: You {class: person}
+  telegram: "Telegram\ncommands · alerts · reports" {class: ext}
+}
+
+mid: "" {
+  class: plain
+  grid-columns: 3
+  horizontal-gap: 90
+  broker: "" {
+    class: plain
+    kite: "Zerodha Kite\nread-only: no orders,\nno GTT changes" {class: ext}
+  }
+  n8n: "n8n · orchestration" {
+    class: group
+    grid-rows: 2
+    vertical-gap: 20
+    flows: "13 workflows\nschedules · Telegram bot\nKite login · news research" {class: ext}
+    tables: "Data Tables\nKite session · failed log writes" {class: store}
+  }
+  n8nout: "Used by n8n" {
+    class: group
+    grid-rows: 3
+    vertical-gap: 16
+    sheets: "Google Sheet\nConfig: chat ID, alert thresholds\nStock Names: held · watch · core\nLLM Chain · Holidays · EOD Log" {class: ext; width: 380}
+    news: "News-research chain\nTavily search, then AI models\nin the order set in the sheet\nfall research · Saturday digests" {class: ext; width: 380}
+    tunnel: "Public HTTPS address\n/webhook only: Telegram webhook\nKite login callback" {class: ext; width: 380}
+  }
+}
+
+engine: "Python engine · FastAPI · one service" {
+  class: group
+  style.stroke: "#3A4650"
+  style.stroke-width: 2
+  grid-columns: 3
+  horizontal-gap: 28
+  risk: "Risk engine · deterministic" {
+    class: rulesgroup
+    grid-rows: 4
+    vertical-gap: 14
+    ledger: "Trade ledger\ntranches from Kite and your tradebook\nfirst-in, first-out by ISIN\nreconciled with Kite holdings" {class: rules; width: 400}
+    stops: "Thesis stops\n1R per buy · profit ladder · 1% floor\nnever moves down\nweekly stop conditions" {class: rules; width: 400}
+    sizing: "Position sizing · portfolio heat\nGTT comparison\n(disaster stop 1R below the thesis stop)" {class: rules; width: 400}
+    review: "Monthly report card · replay lab\nresults in R · stops that saved or cost money\nwhat other stop rules would have done" {class: rules; width: 400}
+  }
+  shared: "Shared infrastructure" {
+    class: sharedgroup
+    grid-rows: 3
+    vertical-gap: 14
+    data: "Market and company data\nNSE prices · index closes\nfilings · results · calendar\nownership changes" {class: ext; width: 270}
+    journal: "Journal\nmessages · articles\ndaily risk snapshots\nyour reasons" {class: ext; width: 270}
+    db: "SQLite\nrisk.db · prices.db\njournal.db + report files" {class: store; width: 270}
+  }
+  ai: "AI analysis engine · Gemini" {
+    class: aigroup
+    grid-rows: 4
+    vertical-gap: 14
+    analyses: "Company analyses\nresults analysis · management view of\neach earnings call · promises tracker\none-line summaries of material filings" {class: ai; width: 400}
+    thesis: "Thesis check and weekly synthesis\nyour recorded reasons against new evidence\none view of each stock's week" {class: ai; width: 400}
+    queue: "AI queue\nhourly, within free-tier quotas\nFlash model chain with fallback" {class: ai; width: 400}
+    evals: "AI evaluation\nevery call logged · versioned prompts\noutside text marked as data\ncode checks: quotes · figures · structure" {class: ai; width: 400}
+  }
+}
+
+foot: "" {
+  class: plain
+  grid-columns: 4
+  horizontal-gap: 30
+  spacer: "" {class: plain; width: 250; height: 10}
+  nse: "NSE public data\nannouncements · XBRL results\nboard meetings · corporate actions\ninsider trades · shareholding\ncall transcripts · daily prices\none request at a time" {class: ext; width: 330}
+  sites: "News sites\nfull text of every article\nthe research used\neach download's outcome kept" {class: ext; width: 290}
+  gemini: "Gemini API\nFlash for heavy reading\nFlash-Lite for one-liners\nfree tier" {class: ai; width: 260}
+}
+
+head.you <-> head.telegram: messages {class: e}
+head.telegram <-> mid.n8n.flows: "commands in\nmessages, files out" {class: e}
+mid.n8n.flows -> mid.n8nout {class: e}
+mid.n8n.flows -> mid.broker.kite: "login exchange\nholdings · positions" {class: e}
+mid.n8n -> engine: "HTTP + X-Engine-Key\nreplies: text, files" {class: e}
+engine.risk -> mid.broker.kite: "GET holdings · positions\ntrades · GTTs" {class: e}
+engine.shared -> foot.nse {class: e}
+engine.shared -> foot.sites {class: e}
+engine.ai -> foot.gemini {class: e}

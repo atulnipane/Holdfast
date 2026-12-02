@@ -14,6 +14,10 @@ AI and rules have separate jobs. **Gemini does the company research**, and every
 
 ## What Holdfast does
 
+<p align="center">
+  <img src="images/holdfast-overview.svg" width="620" alt="Holdfast in four parts: Monitor (alerts and reports for Zerodha holdings), Protect (deterministic stop rules, sizing, heat and GTT comparison), Research (NSE disclosures and AI analysis checked by code) and Remember (reasons, journal, thesis checks and weekly synthesis); read-only, no buy or sell recommendations">
+</p>
+
 - **Monitor:** portfolio activity and prices from Kite, price-drop alerts during market hours, an end-of-day report, a Morning Brief each weekday. → [Reports and commands](#reports-and-commands-telegram)
 - **Protect:** deterministic risk rules: one thesis stop per stock from all your buys, judged on weekly closes; position sizing; total portfolio risk ("heat"); a daily comparison of your GTTs with the calculated disaster-stop levels. → [Risk and stops](#risk-and-stops-rules-in-python-no-ai)
 - **Research:** NSE announcements, quarterly results, board meetings, corporate actions and ownership changes, followed first-hand; AI analysis of results and earnings calls, with the promises management made. → [Company research](#company-research-nse), [AI analysis](#ai-analysis-gemini-checked-by-code)
@@ -161,19 +165,11 @@ Details: [Product and User Guide, section 9.5](docs/Holdfast_Product_and_User_Gu
 
 ## How it works
 
-```mermaid
-flowchart LR
-    U(["You"]) <--> T["Telegram"]
-    T <-->|"bot webhook, replies"| N["n8n<br/>schedules · Telegram · Google Sheets"]
-    N <--> GS["Google Sheet<br/>settings, stock list"]
-    N -->|"HTTP + X-Engine-Key"| R["Risk engine<br/>Python · FastAPI"]
-    N -->|"news research"| NR["AI model chain + Tavily<br/>Groq · Gemini · OpenRouter · Mistral · Cerebras"]
-    N -->|"login, portfolio"| K["Kite Connect<br/>read-only"]
-    R -->|"holdings, trades, GTTs"| K
-    R -->|"filings, results, prices"| NSE["NSE public data"]
-    R -->|"analyses"| G["Gemini"]
-    R <--> DB[("SQLite<br/>risk.db · prices.db · journal.db")]
-```
+<p align="center">
+  <img src="images/holdfast-architecture.svg" width="720" alt="Holdfast architecture: Telegram and n8n orchestration above one Python service that holds two separate engines, a deterministic risk engine and an AI analysis engine, with shared data and SQLite storage; Kite access is read-only">
+</p>
+
+*One Python service, two separate engines: the **risk engine** (blue) is deterministic code with no AI; the **AI analysis engine** (purple) runs Gemini and the evaluation of its output. Arrows point from the side that makes the call. Source: [`docs/diagrams/holdfast-architecture.d2`](docs/diagrams/holdfast-architecture.d2).*
 
 **Division of work.** n8n owns orchestration: schedules, webhooks, Telegram delivery, the Google Sheet and outside integrations. The Python engine owns the domain logic and the stored state: the trade ledger, the risk rules, stops, sizing, heat, the GTT comparison, filings, the journal and the engine's AI analyses. n8n calls the engine and forwards its text and files; the engine never sends Telegram messages itself. Keeping the financial rules in Python makes them testable on their own, so the workflows never become the source of truth for a risk calculation.
 
@@ -217,8 +213,8 @@ The author set the requirements, made every decision, and checked and deployed e
 ### 1. Infrastructure
 
 ```
-git clone https://github.com/atulnipane/holdfast.git
-cd holdfast
+git clone https://github.com/atulnipane/Holdfast.git
+cd Holdfast
 cp .env.example .env
 ```
 
