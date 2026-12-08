@@ -141,8 +141,8 @@ sequenceDiagram
   participant T as Telegram
   S->>E: POST /sync
   E->>K: holdings · today's trades · GTTs
-  E->>X: missing daily files up to yesterday; index closes (sector on)
-  E->>E: ledger → stops → reconcile → advice; Friday: weekly review
+  E->>X: missing daily files up to yesterday, index closes (sector on)
+  E->>E: ledger → stops → reconcile → advice, Friday: weekly review
   E->>J: daily snapshot, reason prompts, filings section (capture / filings on)
   E->>J: replay failed journal writes (at most 15 s)
   E->>J: log the message
@@ -205,9 +205,9 @@ sequenceDiagram
     L->>F: resend rows still 'waiting'
   else engine answered but could not store (ok:false)
     E->>E: keeps payload + exact error in failed/ (replayed at the next stop check)
-    L->>F: record 'engine_kept'; warn (max 3 a day)
+    L->>F: record 'engine_kept', warn (max 3 a day)
   else no answer after 4 tries
-    L->>F: keep as 'waiting' (resent later); warn (max 3 a day)
+    L->>F: keep as 'waiting' (resent later), warn (max 3 a day)
   end
 ```
 
@@ -246,8 +246,8 @@ sequenceDiagram
     N->>R: news search, style 'archive' (articles archived, no message)
   end
   N->>E: POST /synthesis/run (waits up to 20 min)
-  E->>E: refuse unknown symbols; queue synthesis (+ thesis) jobs, run them on Gemini Flash; code checks (v0.9.0)
-  E-->>N: messages (holdings, then 🏛 core, then 👀 watchlist; ⚠️ Check lines)
+  E->>E: refuse unknown symbols, queue synthesis (+ thesis) jobs, run them on Gemini Flash, code checks (v0.9.0)
+  E-->>N: messages (holdings, then 🏛 core, then 👀 watchlist, ⚠️ Check lines)
   N->>T: send, split under 3,800 characters
   opt first Saturday of the month
     N->>E: POST /command {text: '/card'}
