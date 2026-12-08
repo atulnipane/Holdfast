@@ -64,6 +64,12 @@ Holdfast delivers this where the investor already looks: Telegram.
 
 ## What it sends you
 
+| Stop check, 4:15 PM | Morning Brief, 8:50 AM | Weekly synthesis |
+|---|---|---|
+| <a href="images/telegram-examples/stop-check.png"><img src="images/telegram-examples/stop-check.png" width="240" alt="Stop check in Telegram: GTT changes for four stocks (move a trigger to the disaster level, merge three GTTs into one, change a quantity), two trades waiting for a reason, heat 2.84% of capital against a 5% cap"></a> | <a href="images/telegram-examples/morning-brief.png"><img src="images/telegram-examples/morning-brief.png" width="240" alt="Morning Brief in Telegram: new quarterly results for five stocks, quarter to 30 Sep 2026, with revenue, net profit, year-on-year change and EPS"></a> | <a href="images/telegram-examples/weekly-synthesis.png"><img src="images/telegram-examples/weekly-synthesis.png" width="240" alt="Weekly synthesis in Telegram for two stocks: the week's move against the Nifty 50 and the sector index, the AI's points, the thesis status and what to watch, marked as AI interpretation and not a recommendation"></a> |
+
+*Made by Holdfast's own message code ([source](docs/diagrams/telegram/make_messages.py)). Click an image for full size.*
+
 The 4:15 PM stop check, every trading day, shows only what needs attention. This is an illustration: the stocks and figures are examples, not a real account.
 
 ```text
